@@ -1,0 +1,76 @@
+plugins { id 'com.android.application' version '9.4.0' }
+
+android {
+    namespace 'io.github.kisara115522.diverelay'
+    compileSdk { version = release(37) { minorApiLevel = 0 } }
+    defaultConfig {
+        applicationId 'io.github.qiongxiaoz.macpilot'
+        minSdk 29
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
+        testInstrumentationRunner "io.github.kisara115522.diverelay.LoginInstrument"
+        targetSdk 36
+        versionCode 23
+        versionName '0.6.8'
+    }
+    sourceSets.main.assets.srcDir("build/generated/loginAssets")
+    sourceSets.main.assets.srcDir("build/generated/voiceAssets")
+    androidResources { noCompress += ['zip'] }
+    // Compress the four decoder libraries for distribution as a single APK.
+    packaging { jniLibs { useLegacyPackaging = true } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+tasks.register("loginAssets", Sync) {
+    from(rootProject.file('../shared/login')) { include 'Viewer.html' }
+    from(rootProject.file('../shared/guide')) { into 'guide'; include '*.json','*.png','en/*.png' }
+    into(layout.buildDirectory.dir('generated/loginAssets'))
+}
+// Ship the verified model in the APK. The app never downloads speech data.
+def model = "vosk-model-small-cn-0.22.zip"
+def modelHash = "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba"
+def archive = rootProject.file(".gradle/voice/$model")
+def offline = gradle.startParameter.offline
+tasks.register("prepareVoiceModel") {
+    inputs.property("sha256", modelHash)
+    outputs.file(archive)
+    doLast {
+        def verify = { File candidate ->
+            def hash = java.security.MessageDigest.getInstance("SHA-256").digest(candidate.bytes)
+            if (hash.encodeHex().toString() != modelHash) {
+                throw new GradleException("Voice model checksum mismatch for $candidate")
+            }
+        }
+        if (archive.exists()) {
+            verify(archive)
+        } else {
+            if (offline) throw new GradleException("Missing offline voice model at $archive")
+            archive.parentFile.mkdirs()
+            def source = new URI("https://alphacephei.com/vosk/models/$model").toURL().openConnection()
+            source.connectTimeout = 20000
+            source.readTimeout = 60000
+            def temp = File.createTempFile("vosk", ".part", archive.parentFile)
+            try {
+                source.inputStream.withCloseable { stream -> temp.withOutputStream { it << stream } }
+                verify(temp)
+                java.nio.file.Files.move(temp.toPath(), archive.toPath())
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+}
+tasks.register("voiceAssets", Sync) {
+    from(tasks.named("prepareVoiceModel"))
+    into(layout.buildDirectory.dir("generated/voiceAssets"))
+}
+tasks.named("preBuild").configure { dependsOn("loginAssets", "voiceAssets") }
+
+dependencies {
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.zxing:core:3.5.3'
+    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'
+}

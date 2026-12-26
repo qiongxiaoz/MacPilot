@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>MacPilot</title>
+  <options customize="allow" require-scripts="false" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <volume-check><allowed-os-versions><os-version min="14.0"/></allowed-os-versions></volume-check>
+  <welcome file="welcome.html" mime-type="text/html"/>
+  <conclusion file="finish.html" mime-type="text/html"/>
+  <choices-outline><line choice="host"/><line choice="mic"/></choices-outline>
+  <choice id="host" title="MacPilot" enabled="false" selected="true" description="HOST_DESCRIPTION">
+    <pkg-ref id="io.github.qiongxiaoz.MacPilot.Host"/>
+  </choice>
+  <choice id="mic" title="Skydive Mobile Mic" start_selected="true" description="MIC_DESCRIPTION">
+    <pkg-ref id="io.github.kisara115522.SkydiveMobile.MicDriver"/>
+  </choice>
+  <pkg-ref id="io.github.qiongxiaoz.MacPilot.Host" version="0.6.8">host.pkg</pkg-ref>
+  <pkg-ref id="io.github.kisara115522.SkydiveMobile.MicDriver" version="0.4.5">mic.pkg</pkg-ref>
+</installer-gui-script>

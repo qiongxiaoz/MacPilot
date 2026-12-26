@@ -1,0 +1,73 @@
+name: DiveRelay
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    PRODUCT_BUNDLE_IDENTIFIER: io.github.kisara115522.DiveRelay
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.4.5"
+    CURRENT_PROJECT_VERSION: 10
+    SUPPORTS_MACCATALYST: NO
+    GENERATE_INFOPLIST_FILE: NO
+targets:
+  DiveRelay:
+    type: application
+    platform: iOS
+    sources:
+      - path: DiveRelay
+      - path: ../shared/Language.swift
+      - path: ../shared/login/Viewer.html
+        buildPhase: resources
+      - path: ../shared/guide
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: DiveRelay/Info.plist
+      properties:
+        CFBundleDisplayName: Skydive Mobile
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        LSApplicationQueriesSchemes: [screens]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIUserInterfaceStyle: Dark
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        NSCameraUsageDescription: 扫描 Mac 显示的一次性配对二维码。
+        NSMicrophoneUsageDescription: 按住说话或主动开启实时语音时，将声音传至已配对的 Mac。
+        NSLocalNetworkUsageDescription: 连接同一网络上的 Mac，接收所选显示器的实时画面。
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+  DiveRelayTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/RelayTests.swift, Tests/DesktopLoginTests.swift]
+    dependencies:
+      - target: DiveRelay
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.kisara115522.DiveRelayTests
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  DiveRelay:
+    build:
+      targets:
+        DiveRelay: all
+    run:
+      config: Debug
+    test:
+      targets: [DiveRelayTests]
+      config: Debug
