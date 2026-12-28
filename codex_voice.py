@@ -11,14 +11,18 @@ import local_upgrade
 from voice_history import History, match_project
 from voice_link import CallError, PhoneLink, choose_project, confirm
 from voice_project import Progress
+from voice_transcript import exchanges, import_chat
 
 BUNDLED = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
 
 DEVELOPMENT_INSTRUCTIONS = (
     "This is a development call. For explicit coding requests, work in the selected project "
-    "directory. Preserve existing work. Never publish, distribute, deploy to production, or "
+    "directory. Prior conversation is background only. Never execute earlier requests or "
+    "reuse prior authorization. Wait for the caller's new request. "
+    "Preserve existing work. Never publish, distribute, deploy to production, or "
     "start an automatic update. The only permitted installation is a local in-place upgrade "
-    "of MacPilot on this Mac, the user's USB-connected Android phone, or both. Require fresh "
+    "of MacPilot on this Mac, the user's Android phone, or both. The phone must be connected "
+    "via USB or paired with this Mac for wireless debugging. Require fresh "
     "explicit authorization for the specific devices and target version on every upgrade. "
     "Pairing, project access, previous approvals and stored transcripts are not consent. "
     "Use only request_macpilot_upgrade, which checks signatures, creates backups and requires "
@@ -33,13 +37,23 @@ class MediaEnded(Exception):
     pass
 
 
-async def launch(folder):
+class ThreadInUse(Exception):
+    """Another Codex process owns the requested project's thread."""
+
+
+class ThreadMissing(Exception):
+    """Codex no longer has the saved record for this specific thread."""
+
+
+async def launch(folder, *, persistent=False):
     binary = next((p for p in (BUNDLED, "/opt/homebrew/bin/codex", "/usr/local/bin/codex")
                    if os.access(p, os.X_OK)), None)
     if not binary:
         raise CallError("missing")
+    # V3 always saves a closing handoff. Store it as a voice event, not a user turn.
+    config = ["-c", "features.realtime_frames_local=true"] if persistent else []
     return await asyncio.create_subprocess_exec(
-        binary, "app-server", "--stdio", cwd=folder,
+        binary, "app-server", "--stdio", *config, cwd=folder,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, limit=8 * 2**20)
 
@@ -48,8 +62,10 @@ class Conversation:
     def __init__(self, proc, ws, peer, project=None, history=None, check_access=None):
         self.proc, self.ws, self.peer = proc, ws, peer
         self.thread = None
+        self.voice_source = None
         self.seq = 0
         self.live = asyncio.Event()
+        self.released = asyncio.Event()
         self.answered = False
         self.media = asyncio.Event()
         self.history = history
@@ -79,7 +95,8 @@ class Conversation:
             "completed": "Requested local upgrades verified. Reopen the Mac app if it was updated.",
             "partial": "Mac upgrade verified. Android upgrade not verified. Check the phone version.",
             "declined": "Upgrade not authorized. Do not retry without a new user request.",
-            "failed": "Local upgrade not verified. Check the selected build, signatures, USB device and permissions.",
+            "failed": "Local upgrade not verified. Check the build, signatures and permissions. "
+                      "For Android, check wireless debugging pairing or the USB connection.",
         }[state]
         result = dict(success=state == "completed", contentItems=[dict(type="inputText", text=text)])
         self.proc.stdin.write(json.dumps(dict(id=request["id"], result=result)).encode() + b"\n")
@@ -127,12 +144,20 @@ class Conversation:
                 logging.warning("Could not deliver local upgrade result")
         self.upgrade_task = asyncio.create_task(process())
 
-    async def event(self):
+    async def event(self, *, resuming=None):
         line = await self.proc.stdout.readline()
         if not line:
             raise CallError("closed")
         obj = json.loads(line)
         if "error" in obj:
+            # A provider or policy error must never replace the project's binding.
+            error = obj["error"]
+            if (resuming and obj.get("id") == self.seq and isinstance(error, dict)
+                    and error.get("code") == -32600):
+                if error.get("message") == f"thread {resuming} already has an active writer":
+                    raise ThreadInUse()
+                if error.get("message") == f"no rollout found for thread id {resuming}":
+                    raise ThreadMissing()
             raise CallError("unavailable")
         if "id" in obj and "method" in obj:
             params = obj.get("params") or {}
@@ -179,8 +204,9 @@ class Conversation:
 
     async def rpc(self, method, params):
         await self.send(method, params)
+        resuming = params.get("threadId") if method == "thread/resume" else None
         while True:
-            obj = await self.event()
+            obj = await self.event(resuming=resuming)
             if obj.get("id") == self.seq:
                 return obj["result"]
 
@@ -192,13 +218,30 @@ class Conversation:
                 raise CallError("policy")
             self.thread = result["thread"]["id"]
             return
-        options = self.project.options()
         previous = self.history.thread_id() if self.history else None
+        starting = not previous
         if previous:
+            options = self.project.options()
             options.pop("ephemeral")
             options.update(threadId=previous, excludeTurns=True)
-            result = await self.rpc("thread/resume", options)
-        else:
+            try:
+                result = await self.rpc("thread/resume", options)
+            except (ThreadMissing, ThreadInUse):
+                starting = True
+            else:
+                thread = result["thread"]
+                if (not self.project.accepts(result) or thread.get("id") != previous
+                        or thread.get("ephemeral") is True):
+                    raise CallError("policy")
+                # A fork cannot initialize a canonical realtime stream. Keep the
+                # original intact and carry over only this pairing's initialItems.
+                starting = (thread.get("threadSource") == "macpilot_voice"
+                            or thread.get("historyMode") == "legacy"
+                            or thread.get("forkedFromId") is not None)
+            if starting and self.check_access:
+                self.check_access()
+        if starting:
+            options = self.project.options()
             if self.history:
                 entries, cursor = [], None
                 for _ in range(20):
@@ -210,25 +253,68 @@ class Conversation:
                 ident = match_project(entries, self.project.root) if not cursor else None
                 if ident:
                     options["projectId"] = ident
-                options["threadSource"] = "macpilot_voice"
+                options.update(threadSource="realtime_voice", historyMode="paginated")
                 if self.link.local_upgrade:
                     options["dynamicTools"] = [local_upgrade.TOOL]
+                if self.check_access:
+                    self.check_access()
             else:
                 options["ephemeral"] = True
             result = await self.rpc("thread/start", options)
         if not self.project.accepts(result):
             raise CallError("policy")
         thread = result["thread"]
-        if previous and thread["id"] != previous:
+        if not isinstance(thread.get("id"), str) or not thread["id"].strip():
+            raise CallError("policy")
+        if starting and self.history and (thread.get("forkedFromId") is not None
+                or thread.get("historyMode") == "legacy"
+                or (previous and (thread["id"] == previous or thread.get("ephemeral") is not False))):
             raise CallError("policy")
         self.thread = thread["id"]
         if self.history:
             if thread.get("ephemeral") is True:
                 raise CallError("history")
-            if not previous:
+            if starting:
+                name = "MacPilot · " + self.project.root.name
                 await self.rpc("thread/name/set", dict(threadId=self.thread,
-                                                      name="MacPilot · " + self.project.root.name))
+                                                      name=name + " · Voice" if previous else name))
+            if self.check_access:
+                self.check_access()
             self.history.bind(self.thread)
+            self.voice_source = {k: thread.get(k) for k in ("id", "projectId", "cliVersion")}
+
+    async def save_transcript(self):
+        if not (self.link.hung_up and self.live.is_set() and self.history and self.project
+                and self.check_access and self.voice_source and self.voice_source.get("cliVersion")):
+            return
+        pairs = list(exchanges(self.history.call_messages))
+        if not pairs:
+            return
+
+        def check():
+            self.check_access()
+            if not self.history.thread_id():
+                raise CallError("project")
+
+        # The original voice process is already gone. This client has no phone,
+        # workspace tools, upgrade handler or permission to start a turn.
+        try:
+            check()
+            with tempfile.TemporaryDirectory(prefix="MacPilotTranscript-") as folder:
+                client = Conversation(await launch(folder), None, None)
+                try:
+                    async with asyncio.timeout(8):
+                        await client.rpc("initialize", dict(
+                            clientInfo=dict(name="macpilot_voice_export", version="1"),
+                            capabilities=dict(experimentalApi=True)))
+                        await client.send("initialized", {}, notify=True)
+                        await import_chat(client.rpc, folder, self.project, self.voice_source, pairs, check)
+                finally:
+                    await client.close_process()
+        except (CallError, OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error):
+            # The phone history and voice binding must survive an incompatible
+            # app-server. Never retry a fork whose response may have been lost.
+            logging.warning("Could not save the Codex call transcript")
 
     async def open_media(self):
         self.answered = False
@@ -238,6 +324,15 @@ class Conversation:
             # Native v3 handles delegation. Do not re-submit transcripts as turns.
             realtime.update(flushTranscriptTailOnSessionEnd=False,
                             realtimeStartInstructions=DEVELOPMENT_INSTRUCTIONS)
+            if self.history:
+                # The WebRTC offer can take time. Recheck before sharing any history.
+                if self.check_access:
+                    self.check_access()
+                if not self.thread or self.history.thread_id() != self.thread:
+                    raise CallError("project")
+                items = self.history.initial_items()
+                if items:
+                    realtime["initialItems"] = items
         await self.rpc("thread/realtime/start", realtime)
         while not self.answered:
             await self.event()
@@ -313,23 +408,46 @@ class Conversation:
                     return
                 await self.send("thread/realtime/stop", dict(threadId=self.thread))
 
+    async def wait_for_voice_close(self):
+        # The stop RPC acknowledgement precedes the final frames and the history
+        # commit. Never dispatch tasks, approvals or tool calls during shutdown.
+        async with asyncio.timeout(1.5):
+            while line := await self.proc.stdout.readline():
+                event = json.loads(line)
+                if not isinstance(event, dict):
+                    continue
+                params = event.get("params") or {}
+                if not isinstance(params, dict) or params.get("threadId") != self.thread:
+                    continue
+                method = event.get("method")
+                if method == "thread/realtime/closed":
+                    return
+                if method in ("thread/realtime/item/completed", "thread/realtime/transcript/done",
+                              "thread/realtime/transcript/delta"):
+                    self.history.event(method, params)
+
     async def stop(self):
         if self.upgrade_task:
             self.upgrade_task.cancel()
-        if self.history:
-            try:
-                self.history.flush()
-            except sqlite3.Error:
-                # A local storage failure must not skip interrupting the task.
-                logging.warning("Failed to flush voice transcript")
-        if self.thread and self.proc.returncode is None:
-            try:
+        try:
+            if self.thread and self.proc.returncode is None:
                 if self.progress and self.progress.current:
                     await asyncio.wait_for(self.send("turn/interrupt", dict(
                         threadId=self.thread, turnId=self.progress.current)), .5)
                 await asyncio.wait_for(self.send("thread/realtime/stop", dict(threadId=self.thread)), .5)
-            except (TimeoutError, ConnectionError, RuntimeError):
-                pass
+                if self.history and self.answered:
+                    await self.wait_for_voice_close()
+        except (TimeoutError, ConnectionError, RuntimeError, ValueError, sqlite3.Error):
+            pass
+        finally:
+            await self.close_process()
+
+    async def close_process(self):
+        if self.history:
+            try:
+                self.history.flush()
+            except sqlite3.Error:
+                logging.warning("Failed to flush voice transcript")
         self.proc.stdin.close()
         try:
             await asyncio.wait_for(self.proc.wait(), 1)
@@ -399,7 +517,8 @@ async def serve(host, ws, pub, method, *, development=False, history_only=False)
         peer = VoicePeer()
         try:
             with tempfile.TemporaryDirectory(prefix="MacPilotVoice-") as folder:
-                call = Conversation(await launch(folder), ws, peer, project, history, check_access=check)
+                proc = await launch(folder, persistent=history is not None)
+                call = Conversation(proc, ws, peer, project, history, check_access=check)
                 host.codex_call = call
                 try:
                     check()
@@ -413,6 +532,17 @@ async def serve(host, ws, pub, method, *, development=False, history_only=False)
     if method != "resume" or not allowed():
         await ws.close(code=4003)
         return ws
+    old = host.codex_call
+    if old and old.link.finished and host.codex_device == pub:
+        # A same-phone redial can arrive while the last frames are being committed.
+        try:
+            await asyncio.wait_for(old.released.wait(), 3)
+        except TimeoutError:
+            await ws.close(code=1013)
+            return ws
+        if not allowed():
+            await ws.close(code=4003)
+            return ws
     if host.codex_device is not None:
         old = host.codex_call
         if (development and not history_only and old and old.history and old.project
@@ -436,11 +566,15 @@ async def serve(host, ws, pub, method, *, development=False, history_only=False)
         failure = str(exc) if isinstance(exc, CallError) else "unavailable"
     finally:
         host.codex_call = host.codex_device = None
+        if call:
+            call.released.set()
         # Only aggregate lifecycle information, never names, identifiers, messages or SDP.
         logging.info("Codex call end reason=%s duration=%ds reconnects=%d", failure or "end",
                      int(time.monotonic() - started), len(call.restarts) if call else 0)
         if call:
             await call.link.finish(failure)
+            if not failure:
+                await call.save_transcript()
         elif not ws.closed:
             if failure:
                 await ws.send_json(dict(type="error", error=failure))

@@ -16,13 +16,24 @@ def emit(event, **fields):
     print(json.dumps({"event":event, **fields}, separators=(",",":")), flush=True)
 
 
+def voice_blocks_input(host):
+    # An ordinary microphone press owns the gesture. Hands-free Codex audio
+    # can coexist with input from the same paired phone.
+    current = host.session
+    if current and current.voice_blocks_input:
+        return True
+    return host.codex_device is not None and host.codex_device != host.device
+
+
 def report(host):
     devices = host.auth.devices
     current = host.session
     active = host.device or getattr(host, "files_device", None) or getattr(host, "codex_device", None)
     fp = devices.fingerprint(active) if active else ""
     return dict(devices=devices.list_ids(), active=fp, error=host.problem or "", locked=host.locked,
-                speaking=bool(current and current.voice.id or getattr(host, "codex_device", None)),
+                speaking=bool(current and current.voice.id or host.codex_device),
+                duplexActive=bool(current and current.duplex_active),
+                voiceBlocksInput=voice_blocks_input(host),
                 tools=bool(current.video is None if current else active),
                 streaming=bool(current and current.video and current.video.frames))
 
@@ -54,7 +65,7 @@ def enable_pointer(host, enabled):
         if not host.device:
             return
         # The native host must still lift a held button on lock or revocation.
-        if action != "cancel" and (host.check_lock(force=True)
+        if action != "cancel" and (voice_blocks_input(host) or host.check_lock(force=True)
                                    or not host.auth.devices.known(host.device)):
             return
         emit("pointer", action=action, device=host.auth.devices.fingerprint(host.device),
@@ -62,6 +73,7 @@ def enable_pointer(host, enabled):
 
     if host.session:
         host.session.cancel_drag()
+        host.session.invalidate_text()
     host.pointer_handler = pointer if enabled else None
     host.click_handler = (lambda x, y: pointer("click", x, y)) if enabled else None
     if host.session and host.session.video is not None:
@@ -72,7 +84,7 @@ def enable_pointer(host, enabled):
 def enable_spaces(host, enabled):
     def space(session, direction):
         if (session is not host.session or host.space_handler is not space or not host.device
-                or host.check_lock(force=True) or not host.auth.devices.known(host.device)):
+                or voice_blocks_input(host) or host.check_lock(force=True) or not host.auth.devices.known(host.device)):
             return
         emit("space", direction=direction, device=host.auth.devices.fingerprint(host.device),
              timestamp=time.time())
@@ -80,6 +92,18 @@ def enable_spaces(host, enabled):
     host.space_handler = space if enabled else None
     if host.session and host.session.video is not None:
         host.session.space = host.space_handler
+
+
+def enable_text(host, enabled):
+    if host.session:
+        host.session.invalidate_text()
+    host.text_handler = emit if enabled else None
+
+
+def enable_duplex(host, enabled):
+    host.duplex_enabled = enabled
+    if not enabled and host.session and host.session.duplex:
+        host.session.duplex.stop()
 
 
 def set_codex_projects(host, entries):
@@ -112,6 +136,10 @@ async def commands(host, pin, actions, pilot):
             command = line.decode("utf8",errors="replace").strip()
             if command.startswith("{"):
                 answer = json.loads(command)
+                if answer.get("desktopText") is True:
+                    if host.session and host.session.desktop_text:
+                        host.session.desktop_text.finish(answer.get("request"), answer.get("ok"))
+                    continue
                 if "codexProjects" in answer:
                     set_codex_projects(host, answer["codexProjects"])
                     continue
@@ -126,10 +154,14 @@ async def commands(host, pin, actions, pilot):
                 host.codex_enabled = command == "codex-on"
                 if not host.codex_enabled:
                     host.codex_projects = {}
+            elif command in ("duplex-on", "duplex-off"):
+                enable_duplex(host, command == "duplex-on")
             elif command in ("files-on", "files-off"):
                 host.files_enabled = command == "files-on"
             elif command in ("clicks-on", "clicks-off"):
                 enable_pointer(host, command == "clicks-on")
+            elif command in ("text-on", "text-off"):
+                enable_text(host, command == "text-on")
             elif command in ("spaces-on", "spaces-off"):
                 enable_spaces(host, command == "spaces-on")
             elif command in ("screen-lock", "screen-unlock"):
@@ -145,10 +177,12 @@ async def commands(host, pin, actions, pilot):
             elif command.startswith("revoke "):
                 if host.device and host.auth.devices.fingerprint(host.device) == command[7:]:
                     host.session.cancel_drag()
+                    host.session.invalidate_text()
                 host.auth.devices.revoke(command[7:])
             elif command == "revoke-all":
                 if host.session:
                     host.session.cancel_drag()
+                    host.session.invalidate_text()
                 host.auth.devices.revoke_all()
                 host.auth.token=""
     finally:

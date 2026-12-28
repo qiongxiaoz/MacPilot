@@ -58,6 +58,7 @@ class PhoneLink:
         self.waiting = False
         self.attaching = False
         self.finished = False
+        self.hung_up = False
         self.resume = asyncio.Event()
         self.released = asyncio.Event()
         self.last_task = None
@@ -156,6 +157,8 @@ class PhoneLink:
                 msg = await ws.receive(timeout=7 if call.live.is_set() else 35)
             except (ConnectionError, TimeoutError):
                 msg = None
+            if self.socket is not ws:
+                continue
             if msg is None or msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING, WSMsgType.ERROR):
                 if not self.history or not call.live.is_set():
                     return
@@ -164,6 +167,7 @@ class PhoneLink:
             if msg.type == WSMsgType.TEXT and call.live.is_set():
                 fields = json.loads(msg.data)
                 if fields == {"type": "hangup"}:
+                    self.hung_up = True
                     return
                 if (self.local_upgrade and isinstance(fields, dict) and fields.pop("type", None) == "requestUpgrade"
                         and self.socket is ws):

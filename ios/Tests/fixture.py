@@ -8,10 +8,13 @@ import re
 import subprocess
 import sys
 import ssl
+from types import SimpleNamespace
 from aiohttp import web
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from relay import SocketSession
+from duplex_audio import DuplexAudio
+from desktop_text import DesktopText
 from media import Packet, Screen, Voice
 from lan import server_identity
 from pairing import Auth
@@ -33,6 +36,16 @@ class Synthetic(Screen):
         p = Packet(self.nals, self.frames * 3000, True)
         self.frames += 1
         return p
+
+
+class SilentDuplex(DuplexAudio):
+    """Exercise gate, readiness, framing and shutdown without opening any Mac audio device."""
+    async def spawn(self):
+        return await asyncio.create_subprocess_exec(
+            sys.executable, "-u", "-c",
+            "import select,sys\nprint('READY')\n"
+            "while not select.select([sys.stdin],[],[],.020)[0]: sys.stdout.buffer.write(bytes(1920))",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
 
 
 class TestSession(SocketSession):
@@ -75,7 +88,7 @@ class TestAuth(Auth):
     scenario = "x"
 
     def allowed(self, hello, pub):
-        for mode in ("L", "D", "C", "A", "R"):
+        for mode in ("L", "D", "C", "A", "R", "P", "B", "T"):
             if hello.get("token") == mode * 32:
                 self.token = mode * 32
                 self.scenario = mode
@@ -115,7 +128,7 @@ async def socket(request):
     auth.commit(*accepted)
     print("verified", accepted[1], flush=True)
     await ws.send_json({"type": "ready"})
-    if auth.scenario not in ("x","R"):
+    if auth.scenario not in ("x","R","P","B","T"):
         await simulate_lock(ws, auth.scenario)
         return ws
     session = TestSession(Synthetic(), Voice("meter"), ws)
@@ -123,6 +136,29 @@ async def socket(request):
     switches = request.app["swipes"]
     switches.clear()
     session.space = lambda _, direction: switches.append(direction)
+    # Advertise control only in the pointer test. Never send desktop input.
+    pointer = request.app["pointer"]
+    pointer.clear()
+    if auth.scenario in ("P","B","T"):
+        session.click = lambda x, y: pointer.update(action="click", x=x, y=y)
+        session.pointer = lambda action, x, y: pointer.update(action=action, x=x, y=y)
+    if auth.scenario in ("B","T"):
+        session.voice.mode = "mobile"  # Meter sink constructed above, with no hardware stream.
+        request.app["duplex"]["meter"] = session.voice
+        host = SimpleNamespace(auth=auth, device=accepted[0], session=session, duplex_enabled=True,
+                               done=asyncio.Event(), codex_links=set(), codex_device=None, check_lock=lambda force=False: False)
+        session.duplex = SilentDuplex(host, session, accepted[0])
+        session.duplex.installed = True
+        if auth.scenario == "T":
+            def simulate_text(event, **fields):
+                # Check only the known synthetic phrase. Never persist or echo input.
+                ok = fields["action"] == "focus" or fields.get("text") == "你好 Mac 👋"
+                if ok and fields["action"] == "insert":
+                    pointer.update(action="insert")
+                session.desktop_text.finish(fields["request"], ok)
+
+            host.text_handler = simulate_text
+            session.desktop_text = DesktopText(host, session, accepted[0])
     if auth.scenario == "R":
         # Interrupt only initial enrollment. A manual resume uses normal playback.
         asyncio.get_running_loop().call_later(1.6,session.end)
@@ -133,9 +169,36 @@ async def socket(request):
         if not (ws.closed or ws.exception() or session.acked):
             raise
     finally:
+        if request.app["duplex"].get("meter") is session.voice:
+            request.app["duplex"].clear()
         print("acknowledged", session.acked, "audio packets", session.voice.packets,
               "view", session.video.rect, flush=True)
         await session.close()
+    return ws
+
+
+async def voice(request):
+    """Same paired simulator as the desktop. Exchange silence, never contact Codex."""
+    if request.headers.get("Origin") != "http://127.0.0.1:18861":
+        raise web.HTTPForbidden()
+    ws = web.WebSocketResponse(max_msg_size=4096, compress=False)
+    await ws.prepare(request)
+    accepted = await TestAuth(devices).verify(ws)
+    if not accepted or accepted[1] != "resume":
+        await ws.close(code=4003)
+        return ws
+    await ws.send_json({"type": "ready"})
+    frames = 0
+    async for msg in ws:
+        if msg.type == web.WSMsgType.TEXT and msg.json() == {"type": "hangup"}:
+            break
+        if msg.type != web.WSMsgType.BINARY or len(msg.data) != 1920:
+            await ws.close(code=1008)
+            break
+        frames += 1
+        if frames <= 10:
+            await ws.send_bytes(struct.pack(">IB", 24000, 1) + bytes(1920))
+    print("simulated Codex call, microphone packets", frames, flush=True)
     return ws
 
 
@@ -151,13 +214,19 @@ async def certificate(_):
 
 
 async def health(request):
-    return web.Response(text="diverelay-test", headers={"X-Test-Spaces": ",".join(request.app["swipes"])})
+    meter = request.app["duplex"].get("meter")
+    return web.Response(text="diverelay-test", headers={"X-Test-Spaces": ",".join(request.app["swipes"]),
+                                                        "X-Test-Uplink": str(meter.packets if meter else -1),
+                                                        "X-Test-Pointer": json.dumps(request.app["pointer"])})
 
 
 if __name__ == "__main__":
     app = web.Application()
     app["swipes"] = []
+    app["pointer"] = {}
+    app["duplex"] = {}
     app.router.add_get("/fixture", health)
     app.router.add_get("/certificate", certificate)
     app.router.add_get("/stream", socket)
+    app.router.add_get("/codex-voice", voice)
     web.run_app(app, host="127.0.0.1", port=18861, access_log=None)

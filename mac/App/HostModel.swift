@@ -15,6 +15,7 @@ final class HostModel: ObservableObject {
     @Published var devices = [String]()
     @Published var active = ""
     @Published var speaking = false
+    @Published private(set) var duplexActive = false
     @Published var streaming = false
     @Published var readyForScreen = false
     @Published var access = false
@@ -23,7 +24,10 @@ final class HostModel: ObservableObject {
     @Published var login = false
     @Published var currentScreen = "main" {didSet { defaults.set(currentScreen,forKey:"screen") }}
     @Published var width=1920 {didSet { defaults.set(width,forKey:"width") }}
-    @Published var mode="meter" {didSet { defaults.set(mode,forKey:"mode") }}
+    @Published var mode="meter" {didSet {
+        defaults.set(mode,forKey:"mode")
+        if mode != "mobile" { allowDuplex=false }
+    }}
     @Published var network="tailnet" {
         didSet {
             defaults.set(network,forKey:"network")
@@ -55,7 +59,12 @@ final class HostModel: ObservableObject {
     private let pilot = MacPilot()
     private let tools = PilotTools()
     @Published private(set) var controlConnected = false
-    @Published var toolsOnly = false {didSet { defaults.set(toolsOnly, forKey:"toolsOnly") }}
+    @Published var toolsOnly = false {didSet {
+        defaults.set(toolsOnly, forKey:"toolsOnly")
+        if toolsOnly { allowDuplex=false }
+    }}
+    // Never persist permission to redirect the desktop app's audio.
+    @Published var allowDuplex = false {didSet { if online { syncDuplex() } }}
     @Published var allowClipboard = false {didSet { defaults.set(allowClipboard, forKey:"allowClipboard") }}
     @Published var allowProcesses = false {didSet { defaults.set(allowProcesses, forKey:"allowProcesses") }}
     @Published var allowShortcuts = false {didSet { defaults.set(allowShortcuts, forKey:"allowShortcuts") }}
@@ -76,9 +85,64 @@ final class HostModel: ObservableObject {
     @Published var allowPilot=false {didSet { defaults.set(allowPilot,forKey:"allowPilot") }}
     @Published var allowClicks=false {
         didSet {
-            if !allowClicks {pointer.cancel()}
+            if !allowClicks {pointer.cancel();allowDesktopText=false}
             defaults.set(allowClicks,forKey:"allowClicks")
             if online && !toolsOnly { send(allowClicks ? "clicks-on":"clicks-off") }
+        }
+    }
+    @Published var allowDesktopText=false {
+        didSet {
+            clearDesktopText()
+            if online && !toolsOnly {send(allowClicks && allowDesktopText ? "text-on":"text-off")}
+        }
+    }
+    private let desktopText=DesktopText()
+    private var textTarget:(token:String, device:String, until:TimeInterval)?
+    private var textClick:(point:CGPoint, time:TimeInterval)?
+    private func clearDesktopText() {
+        desktopText.clear()
+        textTarget=nil
+        textClick=nil
+    }
+
+    private func handleDesktopText(_ message:[String:Any]) {
+        guard let request=message["request"] as? String else {return}
+        let hostID = startingID
+        let reply: (Bool) -> Void = { [weak self] success in
+            guard let self, self.startingID == hostID, self.online else {return}
+            if let data=try? JSONSerialization.data(withJSONObject:["desktopText":true,"request":request,"ok":success]) {
+                self.send(String(decoding:data,as:UTF8.self))
+            }
+        }
+        let now=ProcessInfo.processInfo.systemUptime
+        guard allowDesktopText, allowClicks, online, desktopInputAvailable, !speaking, !duplexActive,
+              !pointer.dragging, message["device"] as? String == active,
+              let timestamp=message["timestamp"] as? Double,
+              (0...0.35).contains(Date().timeIntervalSince1970-timestamp),
+              let token=message["token"] as? String, token.utf8.count==32,
+              let action=message["action"] as? String else {clearDesktopText();reply(false);return}
+        if action=="focus" {
+            let click=textClick
+            clearDesktopText()
+            guard let auto=message["auto"] as? Bool else {reply(false);return}
+            var point:CGPoint?
+            if auto {
+                guard let click, now-click.time < 0.8 else {reply(false);return}
+                point=click.point
+            }
+            guard desktopText.remember(on:sharedDisplay, at:point) else {reply(false);return}
+            textTarget=(token,active,now+180)
+            reply(true)
+        } else {
+            guard action=="insert", let target=textTarget, target.token==token,
+                  target.device==active, now<target.until, let text=message["text"] as? String else {
+                clearDesktopText()
+                reply(false)
+                return
+            }
+            textTarget=nil
+            textClick=nil
+            desktopText.insert(text,on:sharedDisplay,reply:reply)
         }
     }
     @Published var allowSpaces=false {
@@ -88,6 +152,11 @@ final class HostModel: ObservableObject {
         }
     }
     private let pointer=DesktopPointer { $0.post(tap:.cghidEventTap) }
+    private var voiceBlocksInput = true
+    private var desktopInputAvailable:Bool {
+        streaming && !toolsOnly && !controlConnected && !locked && !asleep &&
+            !voiceBlocksInput && !active.isEmpty && devices.contains(active)
+    }
     private var sharedDisplay:CGDirectDisplayID = 0
     @Published var screens = [String:String]()
     private let defaults=UserDefaults.standard
@@ -149,6 +218,14 @@ final class HostModel: ObservableObject {
 
     private func syncSpaces() {
         if online && !toolsOnly { send(canSwitchSpaces ? "spaces-on" : "spaces-off") }
+    }
+
+    private func syncDuplex() {
+        if #available(macOS 14.2, *), allowDuplex, mode=="mobile", !toolsOnly {
+            send("duplex-on")
+        } else {
+            send("duplex-off")
+        }
     }
 
     private func syncCodex() {
@@ -269,7 +346,7 @@ final class HostModel: ObservableObject {
     func suspend(locked lock:Bool?=nil, sleep:Bool?=nil) {
         if let lock {
             locked=lock
-            if lock {pointer.cancel();pairLink="";speaking=false;streaming=false}
+            if lock {pointer.cancel();clearDesktopText();pairLink="";speaking=false;streaming=false}
             send(lock ? "screen-lock":"screen-unlock")
         }
         if let sleep {asleep=sleep}
@@ -402,9 +479,11 @@ final class HostModel: ObservableObject {
         case "ready":
             boundAddress=URL(string:m["endpoint"] as? String ?? "")?.host ?? ""
             phase = .waiting
+            if allowDuplex { syncDuplex() }
             if allowCodex { syncCodex() }
             if allowFiles { send("files-on") }
             if allowClicks && !toolsOnly { send("clicks-on") }
+            if allowClicks && allowDesktopText && !toolsOnly { send("text-on") }
             syncSpaces()
             defaults.set(true,forKey:"resume")
             locked=m["locked"] as? Bool ?? true
@@ -419,9 +498,12 @@ final class HostModel: ObservableObject {
             active=m["active"] as? String ?? ""
             devices=m["devices"] as? [String] ?? []
             speaking=m["speaking"] as? Bool ?? false
+            duplexActive=m["duplexActive"] as? Bool ?? false
+            voiceBlocksInput=m["voiceBlocksInput"] as? Bool ?? speaking
             streaming=m["streaming"] as? Bool ?? false
             controlConnected=m["tools"] as? Bool ?? false
-            if locked || active != previousDevice || active.isEmpty || speaking || !streaming {pointer.cancel()}
+            if active != previousDevice || !desktopInputAvailable {pointer.cancel()}
+            if active != previousDevice || !desktopInputAvailable || speaking || duplexActive {clearDesktopText()}
             if let problem=m["error"] as? String,!problem.isEmpty {error=tr(problem)}
             else if (streaming || controlConnected) && error.hasPrefix(tr("手机连接超时")) {error=""}
             phase=active.isEmpty ? .waiting : .connected
@@ -436,8 +518,7 @@ final class HostModel: ObservableObject {
             error=m["error"] as? String ?? "启动失败。"
             networkAction=m["action"] as? String ?? ""
         case "space":
-            guard allowSpaces, !toolsOnly, online, streaming, !controlConnected,
-                  !speaking, !locked, !asleep, !pointer.dragging, devices.contains(active),
+            guard allowSpaces, online, desktopInputAvailable, !pointer.dragging,
                   let shortcut=SpaceShortcut(event:m, active:active, now:Date().timeIntervalSince1970)
                   else {return}
             guard canSwitchSpaces, CGDisplayIsActive(sharedDisplay) != 0,
@@ -446,10 +527,13 @@ final class HostModel: ObservableObject {
                 error=tr("无法切换桌面，请检查显示器和辅助功能授权。")
                 return
             }
+        case "desktopText":
+            handleDesktopText(m)
         case "pointer":
+            clearDesktopText()
             guard !active.isEmpty, m["device"] as? String == active,
                   let name=m["action"] as? String, let action=DesktopPointer.Action(rawValue:name) else {return}
-            guard action != .cancel, allowClicks, online, streaming, !speaking, !locked, !asleep,
+            guard action != .cancel, allowClicks, online, desktopInputAvailable,
                   let sent=m["timestamp"] as? Double,
                   (0...0.35).contains(Date().timeIntervalSince1970-sent),
                   let x=m["x"] as? Double, let y=m["y"] as? Double else {
@@ -458,6 +542,9 @@ final class HostModel: ObservableObject {
             }
             if !pointer.send(action,on:sharedDisplay,x:x,y:y) {
                 error=tr("无法操控桌面，请检查显示器和辅助功能授权。")
+            } else if action == .click, allowDesktopText, !speaking, !duplexActive,
+                      let point=DesktopPointer.point(in:CGDisplayBounds(sharedDisplay),x:x,y:y) {
+                textClick=(point,ProcessInfo.processInfo.systemUptime)
             }
         case "pilot":
             guard let request=m["request"] as? String, let device=m["device"] as? String,
@@ -537,7 +624,7 @@ final class HostModel: ObservableObject {
     }
 
     func send(_ command:String) {
-        if command=="revoke-all" || command=="revoke "+active {pointer.cancel()}
+        if command=="revoke-all" || command=="revoke "+active {pointer.cancel();clearDesktopText()}
         guard let handle else{return}
         do {try handle.write(contentsOf: Data((command+"\n").utf8))}
         catch {self.error=tr("主机已断开。")}
@@ -547,6 +634,7 @@ final class HostModel: ObservableObject {
         send("cancel")
     }
     func stop(explicit:Bool=true,restoreAudio:Bool=false) {
+        clearDesktopText()
         pointer.cancel()
         if explicit {defaults.set(false,forKey:"resume");wasRunning=false}
         guard let child,phase != .stopping else {return}
@@ -564,11 +652,13 @@ final class HostModel: ObservableObject {
     }
     private func ended(_ id:UUID) {
         guard startingID==id else{return}
+        clearDesktopText()
         pointer.cancel()
         if phase != .stopping && error.isEmpty { error=tr("主机已退出，请检查连接或重新启动。") }
         try? handle?.close()
         child=nil; handle=nil
         controlConnected=false
+        duplexActive=false
         phase = .stopped;active="";streaming=false;speaking=false;pairLink=""
         statusChanged?("off")
         if !wasRunning {restoreInput(confirmed:restoreAfterStop)}

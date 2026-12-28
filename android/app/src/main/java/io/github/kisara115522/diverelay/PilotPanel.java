@@ -46,6 +46,7 @@ final class PilotPanel {
     private LinearLayout shortcuts;
     private boolean runningOnly, byMemory;
     private String draft = "", phrase = "", shortcutName = "";
+    private String voiceOpenMessage = "";
     private int pending, generation, requestedGeneration;
     private String action = "";
     private long sentAt;
@@ -260,7 +261,7 @@ final class PilotPanel {
             case "open" -> {
                 if(!result.optBoolean("opened")){fail("open");return;}
                 if(!standalone){dismiss();return;}
-                message(tr("已在 Mac 打开。"));
+                message(page==Page.VOICE ? voiceOpenMessage : tr("已在 Mac 打开。"));
                 if(page==Page.APPS)a.ui.postDelayed(poll,750);
             }
             default -> {
@@ -552,7 +553,7 @@ final class PilotPanel {
         speak.setTag("pilot:speak");
         pair(panel,speak,run);
         panel.addView(a.text(tr("点示例填入，再点执行"),14,DIM,false),a.lp(MATCH,WRAP,22));
-        for(String sample:new String[]{"打开微信","查看正在运行的应用","查看进程","音量调到百分之三十","运行快捷指令 工作模式"}){
+        for(String sample:new String[]{"打开微信","打开代码工具","查看正在运行的应用","查看进程","音量调到百分之三十","运行快捷指令 工作模式"}){
             TextView example=a.button(sample,false,v->{voice.cancel();command.setText(sample);command.setSelection(sample.length());});
             example.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
             panel.addView(example,a.lp(MATCH,WRAP,8));
@@ -584,6 +585,10 @@ final class PilotPanel {
         String op=LocalCommands.parse(phrase,names);
         if(!op.startsWith("open:")){message(tr("未匹配到指令或应用，请检查名称。"));return;}
         int index=names.indexOf(op.substring(5));
-        if(index>=0)request("open",apps.optJSONObject(index).optString("id"));
+        if(index<0)return;
+        JSONObject target=apps.optJSONObject(index);
+        voiceOpenMessage=String.format(target.optBoolean("active") ?
+                tr("「%s」已在 Mac 前台。") : tr("Mac 已接受打开「%s」的请求。"), names.get(index));
+        request("open",target.optString("id"));
     }
 }

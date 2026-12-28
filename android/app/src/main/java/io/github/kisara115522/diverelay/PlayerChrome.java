@@ -173,7 +173,8 @@ final class PlayerChrome {
             glyph = ICON_MIC;
         }
 
-        int minW = dp(view, compact ? 152 : 184);
+        boolean iconOnly=compact && TextUtils.isEmpty(view.getText());
+        int minW = dp(view, iconOnly ? 48 : compact ? 152 : 184);
         int minH = dp(view, compact ? 48 : 56);
         configureText(view, compact ? 13f : 14.5f, fg, 0.015f);
         view.setMinWidth(minW);
@@ -187,8 +188,8 @@ final class PlayerChrome {
         int padH = dp(view, compact ? 13 : 16);
         int padV = dp(view, compact ? 8 : 10);
         view.setPadding(padH, padV, padH, padV);
-        view.setCompoundDrawables(icon(glyph, iconTint, dp(view, compact ? 17 : 19)), null, null, null);
-        view.setCompoundDrawablePadding(dp(view, compact ? 6 : 8));
+        view.setCompoundDrawables(icon(glyph, iconTint, dp(view, iconOnly ? 22 : compact ? 17 : 19)), null, null, null);
+        view.setCompoundDrawablePadding(iconOnly?0:dp(view, compact ? 6 : 8));
         view.setBackground(voiceBg(view, topColor, botColor, border, halo, ripple));
     }
 

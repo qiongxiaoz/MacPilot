@@ -77,6 +77,8 @@ The host detects Skydive Mobile Mic at startup. If you installed the component a
 
 **Virtual mouse.** Grant Accessibility on the Mac and enable **Allow mouse control from paired phones**. Tap **Control** and slide one finger to move the pointer. Tap anywhere to click at the pointer, or hold and slide to drag. Lift to release. Use two fingers to pan or zoom. Tap **Exit Control** to return to viewing.
 
+**Control your Mac during a Codex call.** Use MacPilot host 0.6.10 or later and Android 0.6.9 or later. Enable both mouse control and desktop switching in Mac settings. On the same phone, connect to the desktop, tap **Codex** in the toolbar, start a call, then tap **Minimize call and view desktop**. Tap **Control** to use the mouse. To switch Spaces, tap **Exit Control**, tap **Fit**, then swipe horizontally with one finger on the desktop. In landscape, tap the picture to show the toolbar. The call stays connected.
+
 ### Talk to Skydive
 
 **Voice modes.** Choose **Phone Mic** on your Mac. On Android, tap the waveform to switch between Push to Talk and Live Mic. Hold to speak and release to mute, or tap **Start mic** for continuous audio. Tap the red button to mute. The microphone stays below the desktop. Each connection starts muted.

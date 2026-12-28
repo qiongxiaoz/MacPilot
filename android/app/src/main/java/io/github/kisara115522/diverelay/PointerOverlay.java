@@ -8,31 +8,48 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 
-/** A local hotspot stays visible even if the captured Mac cursor lags behind. */
+/** Direct taps show brief feedback. Relative motion keeps a local cursor visible. */
 final class PointerOverlay extends View {
     private final MainActivity app;
     private final Trackpad pad;
+    private VideoLayout image;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
-    private float centerX,centerY,span;
+    private float centerX,centerY,span,panSpan;
+    private long tapUntil;
+    private final int slop;
     private final Runnable timer=this::pulse;
 
     PointerOverlay(MainActivity app){
         super(app);
         this.app=app;
         density=getResources().getDisplayMetrics().density;
-        pad=new Trackpad(ViewConfiguration.get(app).getScaledTouchSlop(),density,
-            ViewConfiguration.getLongPressTimeout(),(action,x,y)->{
-                Link link=app.link;
-                return link!=null && link.pointer(action,x,y);
-            });
+        slop=ViewConfiguration.get(app).getScaledTouchSlop();
+        pad=new Trackpad(slop,density,ViewConfiguration.getLongPressTimeout(),this::send);
         setVisibility(GONE);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
+    void setDirect(boolean direct){
+        if(pad.direct()==direct)return;
+        cancel();
+        pad.setDirect(direct);
+    }
+
+    private boolean send(String action,double x,double y){
+        Link link=app.link;
+        if(link==null || image==null)return false;
+        double fx=image.frameX(x),fy=image.frameY(y);
+        if(!pad.direct() || !"click".equals(action))return link.pointer(action,fx,fy);
+        if(!app.desktopClick(link,fx,fy))return false;
+        tapUntil=SystemClock.uptimeMillis()+180;
+        postInvalidateDelayed(180);
+        return true;
+    }
+
     private void pulse(){
         long now=SystemClock.uptimeMillis();
-        if(!app.live || !app.controlling || !app.foreground || app.heldPress!=0){
+        if(!app.live || !app.controlling || !app.foreground || !app.hasWindowFocus() || app.voiceBlocksInput()){
             cancel();return;
         }
         boolean held=pad.dragging();
@@ -49,15 +66,30 @@ final class PointerOverlay extends View {
     }
 
     void cancel(){
+        span=panSpan=0;
+        cancelStroke();
+    }
+
+    private void cancelStroke(){
         app.ui.removeCallbacks(timer);
-        span=0;
+        tapUntil=0;
         pad.cancel();
+        invalidate();
+    }
+
+    void setVideoLayout(VideoLayout next){
+        if(image!=null && !next.sameSize(image))cancel();
+        else if(image!=null && pad.direct() && (image.left!=next.left || image.top!=next.top)){
+            // Cancel only the one-finger target. Two-finger crop panning must continue.
+            cancelStroke();
+        }
+        image=next;
         invalidate();
     }
 
     void touch(MotionEvent e){
         int w=app.surface.getWidth(),h=app.surface.getHeight();
-        if(w<=0 || h<=0 || app.heldPress!=0 || !app.foreground || !app.hasWindowFocus()){
+        if(image==null || w<=0 || h<=0 || app.voiceBlocksInput() || !app.foreground || !app.hasWindowFocus()){
             cancel();return;
         }
         int action=e.getActionMasked();
@@ -70,32 +102,47 @@ final class PointerOverlay extends View {
             // before a new stroke can start, so a pinch never commits a click.
             float cx=(e.getX(0)+e.getX(1))/2,cy=(e.getY(0)+e.getY(1))/2;
             float distance=(float)Math.hypot(e.getX(1)-e.getX(0),e.getY(1)-e.getY(0));
-            if(action==MotionEvent.ACTION_POINTER_DOWN)cancel();
+            if(action==MotionEvent.ACTION_POINTER_DOWN){
+                cancel();
+                if(app.z==1)panSpan=distance;
+            }
             if(span>density*12 && distance>density*12 && action==MotionEvent.ACTION_MOVE){
-                double next=Math.max(1,Math.min(4,app.z*distance/span));
-                double midX=app.surface.getLeft()+w*.5,midY=app.surface.getTop()+h*.5;
-                app.setView(app.x+((centerX-midX)/app.z-(cx-midX)/next)/w,
-                            app.y+((centerY-midY)/app.z-(cy-midY)/next)/h,next);
+                // Measure cumulative span change so jitter stays local and a slow pinch still zooms.
+                if(panSpan>0 && Math.abs(distance-panSpan)<=2*slop){
+                    app.panCrop(Math.round(cx-centerX),Math.round(cy-centerY));
+                }else{
+                    double next=Math.max(1,Math.min(4,app.z*distance/(panSpan>0?panSpan:span)));
+                    panSpan=0;
+                    double midX=image.left+w*.5,midY=image.top+h*.5;
+                    app.setView(app.x+((centerX-midX)/app.z-(cx-midX)/next)/w,
+                                app.y+((centerY-midY)/app.z-(cy-midY)/next)/h,next);
+                }
             }
             span=distance;
             centerX=cx;centerY=cy;
             return;
         }
+        if(!app.controlling)return;
         long now=SystemClock.uptimeMillis();
         if(now-e.getEventTime()>300){cancel();return;}
+        double px=image.visibleX(e.getX()),py=image.visibleY(e.getY());
         switch(action){
-            case MotionEvent.ACTION_DOWN: pad.start(e.getX(),e.getY(),w,h,now); break;
-            case MotionEvent.ACTION_MOVE: pad.move(e.getX(),e.getY(),now); break;
-            case MotionEvent.ACTION_UP: pad.end(e.getX(),e.getY(),now); break;
+            case MotionEvent.ACTION_DOWN:
+                tapUntil=0;
+                pad.start(px,py,image.visibleWidth,image.visibleHeight,now);
+                break;
+            case MotionEvent.ACTION_MOVE: pad.move(px,py,now); break;
+            case MotionEvent.ACTION_UP: pad.end(px,py,now); break;
             default: cancel();return;
         }
         update();
     }
 
     @Override protected void onDraw(Canvas canvas){
-        if(app.surface==null || !app.controlling)return;
-        float px=app.surface.getLeft()+(float)pad.x()*(app.surface.getWidth()-1);
-        float py=app.surface.getTop()+(float)pad.y()*(app.surface.getHeight()-1);
+        if(image==null || !app.controlling)return;
+        if(pad.direct() && !pad.dragging() && SystemClock.uptimeMillis()>=tapUntil)return;
+        float px=image.left+(float)image.frameX(pad.x())*(image.width-1);
+        float py=image.top+(float)image.frameY(pad.y())*(image.height-1);
         float radius=density*(pad.dragging()?12:9);
         int color=pad.dragging()?0xffffa186:MainActivity.MINT;
         paint.setStyle(Paint.Style.STROKE);

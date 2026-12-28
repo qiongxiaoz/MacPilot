@@ -9,6 +9,12 @@ from voice_project import Project
 
 
 class UpgradeConfirmationTest(IsolatedAsyncioTestCase):
+    async def test_authentication_failure_is_never_an_approval(self):
+        for code in (2, 3, 4):
+            proc = Mock(returncode=code, communicate=AsyncMock(return_value=(b"approved\n", None)))
+            with patch("asyncio.create_subprocess_exec", return_value=proc), self.assertRaises(RuntimeError):
+                await local_upgrade.confirm("Test")
+
     async def test_only_accept_authenticated_response(self):
         for code, output, accepted in ((0, b"", False), (1, b"approved\n", False),
                                        (0, b"approved\n", True), (0, b"yes", False)):
@@ -82,12 +88,23 @@ class UpgradeTest(IsolatedAsyncioTestCase):
 
     async def test_no_paths_commands_or_other_targets(self):
         for invalid in (dict(target="production"), dict(version="0.6.8; id"), dict(file="/tmp"),
+                        dict(android_connection="wifi"), dict(transport="1"), dict(address="example.invalid"),
                         dict(version=3), dict(command="echo"), dict(target="both ", version="1.0.0")):
             self.assertEqual(await local_upgrade.run(self.project, self.args | invalid, self.authorized), "failed")
         self.assertFalse(self.backups.exists())
         self.android.assert_not_called()
         self.mac.assert_not_called()
         self.confirm.assert_not_called()
+
+    async def test_local_wifi_only_request_preserves_device_confirmation(self):
+        self.confirm.return_value = True
+        result = await local_upgrade.run(self.project, self.args | dict(target="android"),
+                                         self.authorized, android_connection="wifi")
+        self.assertEqual(result, "completed")
+        self.assertEqual(self.android.call_args.kwargs, {"connection": "wifi"})
+        self.confirm.assert_awaited_once_with("Phone 1 to 2")
+        self.android.return_value.install.assert_called_once()
+        self.mac.assert_not_called()
 
     async def test_either_preflight_failure_blocks_both(self):
         self.android.side_effect = RuntimeError("wrong signer")

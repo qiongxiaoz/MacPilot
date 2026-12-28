@@ -71,13 +71,15 @@ final class OfflineSpeechTest {
             if (!blank.isEmpty()) throw new AssertionError("Silence produced text");
             if (!speech.recognize(buffer -> -1).isEmpty()) throw new AssertionError("Canceled result");
             if (fixtures) {
-                String[][] cases = {{"wechat", "open:WeChat"}, {"running", "running"}, {"volume", "volume:30"}};
+                String[][] cases = {{"wechat", "open:WeChat"}, {"running", "running"}, {"volume", "volume:30"},
+                        {"codex", "open:ChatGPT"}, {"codeapp", "open:ChatGPT"}};
                 boolean valid = true;
                 for (String[] sample : cases) {
                     File file = new File(app.getCacheDir(), sample[0] + ".pcm");
+                    if (sample[1].equals("open:ChatGPT") && !file.isFile()) continue;
                     try (FileInputStream pcm = new FileInputStream(file)) {
                         String text = speech.recognize(buffer -> Math.max(0, pcm.read(buffer)));
-                        String op = LocalCommands.parse(text, List.of("WeChat", "Terminal"));
+                        String op = LocalCommands.parse(text, List.of("WeChat", "Terminal", "ChatGPT"));
                         report.append(sample[0]).append("=").append(text).append(" -> ").append(op).append(" ");
                         valid &= op.equals(sample[1]);
                     }

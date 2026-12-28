@@ -17,6 +17,7 @@ import desktop
 from media import Voice
 from pilot import Pilot
 from relay import Host
+from voice_history import History
 
 
 class RelayTestServer(TestServer):
@@ -286,7 +287,8 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
         folder.mkdir()
         self.allow_folders(folder)
 
-        async def fake(work):
+        async def fake(work, *, persistent):
+            self.assertFalse(persistent)
             return await asyncio.create_subprocess_exec(
                 sys.executable, "-u", "-c", VOICE_PEER, str(folder), cwd=work,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
@@ -330,7 +332,8 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
             folder.mkdir()
         self.allow_folders(*folders)
 
-        async def fake(work):
+        async def fake(work, *, persistent):
+            self.assertTrue(persistent)
             # Markers live outside the project and control when the mock finishes.
             index = launch.await_count - 1
             folder = self.scratch / sequence[index]
@@ -384,10 +387,10 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
         for name in ("Example", "Other"):
             ws = await self.project_socket(choose=name)
             self.assertEqual(await self.control(ws), dict(type="history", messages=[]))
-            self.assertEqual((await self.control(ws))["text"], "Create the page")
+            self.assertEqual((await self.control(ws))["text"], f"Create the {name} page")
             for state in ("started", "editing"):
                 self.assertEqual((await self.control(ws))["state"], state)
-            self.assertEqual((await self.control(ws))["text"], "Created the page")
+            self.assertEqual((await self.control(ws))["text"], f"Created the {name} page")
             self.assertEqual((await self.control(ws))["state"], "completed")
             self.assertTrue((self.scratch / name / "index.html").is_file())
             await ws.send_json(dict(type="hangup"))
@@ -395,11 +398,50 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
             await ws.close()
         ws = await self.project_socket(choose="Example")
         self.assertEqual(await self.control(ws), dict(type="history", messages=[
-            dict(role="user", text="Create the page"), dict(role="assistant", text="Created the page")]))
+            dict(role="user", text="Create the Example page"), dict(role="assistant", text="Created the Example page")]))
         await ws.send_json(dict(type="hangup"))
         await self.wait_until(lambda: self.host.codex_device is None)
         await ws.close()
         self.assertEqual(launch.await_count, 3)
+
+    async def test_second_phone_starts_without_first_phones_project_memory(self):
+        self.persistent_project(("Example",))
+        devices = self.host.auth.devices
+        previous = History(devices.db, next(iter(self.host.codex_projects.values())), self.pub)
+        previous.bind("first-phone")
+        previous.event("thread/realtime/transcript/done",
+                       dict(threadId="first-phone", role="user", text="First phone only"))
+        self.assertTrue(previous.messages())
+        other = ec.generate_private_key(ec.SECP256R1())
+        devices.remember(other.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+        ws = await self.project_socket(key=other)
+        self.assertEqual(await self.control(ws), dict(type="history", messages=[]))
+        self.assertEqual((await self.control(ws))["text"], "Create the Example page")
+        self.assertEqual((await self.control(ws))["state"], "started")
+        await ws.send_json(dict(type="hangup"))
+        await self.wait_until(lambda: self.host.codex_device is None)
+        await ws.close()
+
+    async def test_immediate_redial_waits_for_previous_history_commit(self):
+        launch = self.persistent_project()
+        (self.scratch / "complete").touch()
+        ws = await self.project_socket()
+        while (await self.control(ws)).get("state") != "completed":
+            pass
+        call = self.host.codex_call
+        async def delayed_close():
+            await asyncio.sleep(.25)
+        with patch.object(call, "wait_for_voice_close", side_effect=delayed_close):
+            await ws.send_json(dict(type="hangup"))
+            await self.wait_until(lambda: call.link.finished)
+            second = await self.project_socket()
+        self.assertEqual(len((await self.control(second))["messages"]), 2)
+        self.assertEqual(launch.await_count, 2)
+        await second.send_json(dict(type="hangup"))
+        await self.wait_until(lambda: self.host.codex_device is None)
+        await ws.close()
+        await second.close()
 
     async def test_rejoin_stays_on_selected_project_until_its_grant_is_revoked(self):
         launch = self.persistent_project(("Example", "Other"))
@@ -412,7 +454,7 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
         self.allow_folders(self.scratch / "Example")
         self.allow_folders(self.scratch / "Example", self.scratch / "Other")
         ws = await self.project_socket()  # Rejoin directly, without a second project menu.
-        self.assertEqual((await self.control(ws))["messages"], [dict(role="user", text="Create the page")])
+        self.assertEqual((await self.control(ws))["messages"], [dict(role="user", text="Create the Example page")])
         self.assertEqual((await self.control(ws))["state"], "started")
         self.allow_folders(self.scratch / "Other")
         self.assertEqual(await self.control(ws), dict(type="error", error="project"))
@@ -423,7 +465,7 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
     async def start_long_task(self):
         ws = await self.project_socket()
         self.assertEqual(await self.control(ws), dict(type="history", messages=[]))
-        self.assertEqual(await self.control(ws), dict(type="message", role="user", text="Create the page"))
+        self.assertEqual(await self.control(ws), dict(type="message", role="user", text="Create the Example page"))
         self.assertEqual(await self.control(ws), dict(type="task", state="started", files=0, name=""))
         return ws
 
@@ -441,8 +483,8 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
         # The turn completes while offline, before the original phone reconnects.
         (self.scratch / "complete").touch()
         await self.wait_until(lambda: call.link.last_task["state"] == "completed")
-        history = dict(type="history", messages=[dict(role="user", text="Create the page"),
-                                                dict(role="assistant", text="Created the page")])
+        history = dict(type="history", messages=[dict(role="user", text="Create the Example page"),
+                                                dict(role="assistant", text="Created the Example page")])
         ws = await self.project_socket()
         self.assertIs(self.host.codex_call, call)
         self.assertEqual(await self.control(ws), history)
@@ -472,7 +514,7 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
         await self.wait_until(lambda: call.link.waiting)
         ws = await self.project_socket()
         self.assertEqual(await self.control(ws), dict(type="history", messages=[
-            dict(role="user", text="Create the page")]))
+            dict(role="user", text="Create the Example page")]))
         self.assertEqual(await self.control(ws), dict(type="task", state="started", files=0, name=""))
         self.assertIs(self.host.codex_call, call)
         await ws.send_json({"type": "hangup"})
@@ -502,7 +544,8 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
         self.host.codex_enabled = True
         self.host.auth.devices.remember(self.pub)
 
-        async def fake(folder):
+        async def fake(folder, *, persistent):
+            self.assertFalse(persistent)
             return await asyncio.create_subprocess_exec(
                 sys.executable, "-u", "-c", VOICE_PEER, cwd=folder,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
@@ -543,6 +586,9 @@ async def main():
     pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     project = sys.argv[1] if len(sys.argv)>1 else None
     thread = 'local-' + Path(project).name if project else 'local'
+    if project:
+        question = f'Create the {Path(project).name} page'
+        answer_text = f'Created the {Path(project).name} page'
     mode = sys.argv[2] if len(sys.argv)>2 else None
     named = resumed = False
     def send(**fields): print(json.dumps(fields))
@@ -577,7 +623,8 @@ async def main():
                     resumed = True
                 elif mode == 'new':
                     assert method == 'thread/start' and params['ephemeral'] is False
-                    assert params['projectId']=='exact' and params['threadSource']=='macpilot_voice'
+                    assert params['projectId']=='exact' and params['threadSource']=='realtime_voice'
+                    assert params['historyMode']=='paginated'
                 else:
                     assert method == 'thread/start' and params['ephemeral']
                 if project:
@@ -596,6 +643,11 @@ async def main():
                 assert mode is None or named or resumed
                 assert params['outputModality']=='audio' and params['transport']['type']=='webrtc'
                 assert not params['includeStartupContext']
+                if resumed:
+                    assert params['initialItems'] == [
+                        dict(role='user', text=question), dict(role='assistant', text=answer_text)]
+                else:
+                    assert 'initialItems' not in params
                 instructions = params.get('realtimeStartInstructions', '')
                 if project:
                     assert 'explicit authorization' in instructions and 'MacPilot' in instructions
@@ -617,7 +669,7 @@ async def main():
                         await asyncio.sleep(.15)
                         if mode == 'new':
                             send(method='thread/realtime/transcript/done',
-                                 params=dict(threadId=thread,role='user',text='Create the page'))
+                                 params=dict(threadId=thread,role='user',text=question))
                         send(method='turn/started',params=dict(threadId=thread,turn=dict(id='t')))
                         if mode == 'new':
                             while not (Path(project).parent / 'complete').exists():
@@ -629,7 +681,7 @@ async def main():
                         send(method='item/completed',params=dict(threadId=thread,turnId='t',item=item))
                         items = [item]
                         if mode == 'new':
-                            answer = dict(type='agentMessage',phase='final_answer',text='Created the page')
+                            answer = dict(type='agentMessage',phase='final_answer',text=answer_text)
                             items.append(answer)
                             send(method='item/completed',params=dict(threadId=thread,turnId='t',item=answer))
                         send(method='turn/completed',params=dict(threadId=thread,

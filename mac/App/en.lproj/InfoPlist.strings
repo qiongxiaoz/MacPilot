@@ -1,2 +1,3 @@
 "NSScreenCaptureUsageDescription" = "Show the selected display on your paired phone.";
+"NSAudioCaptureUsageDescription" = "Stream audio from the Codex app to your paired phone only when you enable desktop voice.";
 "NSLocalNetworkUsageDescription" = "Connect to paired phones on the local network to share video and receive voice.";

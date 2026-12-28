@@ -6,6 +6,7 @@ import android.annotation.SuppressLint;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
 import android.os.SystemClock;
 import android.view.Surface;
 import java.nio.ByteBuffer;
@@ -27,6 +28,8 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         void locked(Boolean sharing,Boolean tailnet,String verified,String peer);
         void rect(double x,double y,double zoom);
         void audioError(int press);
+        default void duplexState(int press,String state) {}
+        default void desktopText(int id,boolean ok,String token) {}
         void pilot(JSONObject result);
         void skyMessage(String message,boolean ok);
     }
@@ -41,6 +44,11 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private volatile WebSocket socket;
     private volatile int beacon;
     private final TalkPress talk=new TalkPress();
+    private static final ByteString AUDIO_MARKER=ByteString.of(new byte[4]);
+    private volatile boolean duplexEnabled;
+    private volatile boolean textEnabled;
+    private int textSeq;
+    private VoiceReplyStream desktopOutput;
     private volatile boolean closed;
     private volatile String mode="off";
     private volatile long last=now();
@@ -53,13 +61,27 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     boolean hasFrame(){return first==0 && !closed;}
     boolean canClick(){return clicks && hasFrame();}
     boolean canPoint(){return canClick() && pointerEnabled;}
+    boolean canDuplex(){return hasFrame() && decoder!=null && duplexEnabled;}
+    boolean canType(){return canPoint() && decoder!=null && textEnabled && talk.id()==0;}
+
+    synchronized int desktopText(boolean auto,String token,String text){
+        if(!canType() || dragging || beacon==0 || now()-last>300 || now()-viewChanged<330
+                || socket.queueSize()>4096 || textSeq==Integer.MAX_VALUE)return 0;
+        try {
+            JSONObject msg=new JSONObject().put("type","desktopText").put("id",++textSeq)
+                .put("beacon",beacon).put("action",text==null?"focus":"insert");
+            if(text==null)msg.put("auto",auto);
+            else msg.put("token",token).put("text",text);
+            return socket.send(msg.toString())?textSeq:0;
+        } catch(org.json.JSONException invalid){return 0;}
+    }
     private boolean spaceSupport, spacesEnabled;
     private long lastSpace = -1000;
 
     // A null result means it was queued. The host rechecks authorization at delivery.
     synchronized String switchSpace(SpaceSwipe.Target target) {
         long time=now();
-        if(!hasFrame() || decoder==null || beacon==0 || talk.id()!=0 || dragging
+        if(!hasFrame() || decoder==null || beacon==0 || talk.blocksPointer() || dragging
                 || time-last>300 || time-viewChanged<330 || time-lastSpace<550 || socket.queueSize()>4096)
             return tr("请等画面稳定后再滑动。");
         if(!spaceSupport)return tr("切换桌面需要将 Mac 主机更新到 0.6.3 或更高版本。");
@@ -85,7 +107,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     }
     synchronized boolean pointer(String action,double x,double y){
         boolean cancel="cancel".equals(action);
-        if(cancel || !canPoint() || talk.id()!=0 || now()-last>300 || now()-viewChanged<330
+        if(cancel || !canPoint() || talk.blocksPointer() || now()-last>300 || now()-viewChanged<330
                 || !(x>=0 && x<=1 && y>=0 && y<=1) || socket.queueSize()>4096){
             cancelDrag();
             return false;
@@ -147,6 +169,17 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     }
     @Override public void onMessage(WebSocket ws,ByteString packet) {
         if (closed) return;
+        // Video sequence zero is reserved. Never feed old/malformed audio to
+        // the decoder, or acknowledge it as a video frame.
+        if (packet.startsWith(AUDIO_MARKER)) {
+            if (ready && decoder!=null && packet.size()==VoiceReplyPlayer.DESKTOP_PACKET_BYTES) {
+                int p=packet.asByteBuffer().getInt(4);
+                synchronized(this) {
+                    if(talk.acceptsReply(p) && !talk.expired(now(),last)) desktopOutput.enqueue(packet);
+                }
+            }
+            return;
+        }
         if (decoder==null || !ready || packet.size()<14 || packet.size()>10_000_000) {fail(tr("视频包格式异常"));return;}
         byte[] data=packet.toByteArray();
         long seq=ByteBuffer.wrap(data).getInt() & 0xffffffffL;
@@ -177,13 +210,16 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                     synchronized(this) {
                         long time=now();
                         mode=j.getString("mode");
-                        if(talk.expired(time,last) || talk.lost(!mode.equals("off"),j.optInt("press")))
+                        duplexEnabled=Boolean.TRUE.equals(j.opt("duplex")) && !mode.equals("off");
+                        if(talk.expired(time,last) || talk.lost(!mode.equals("off"),j.optInt("press"))
+                                || (talk.duplex() && !duplexEnabled))
                             interruptTalk(talk.id());
                         last=time;
                         beacon=j.getInt("beacon");
                         control=j.optBoolean("skydive",false);
                         clicks=j.optBoolean("clicks",false);
                         pointerEnabled=j.optBoolean("pointer",false);
+                        textEnabled=Boolean.TRUE.equals(j.opt("desktopText"));
                         spaceSupport=j.has("spaces");
                         spacesEnabled=j.optBoolean("spaces",false);
                         if(!clicks || !pointerEnabled)cancelDrag();
@@ -200,6 +236,9 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                     if (first>0 && last-first>10000) { fail(tr("未收到可解码画面，请检查 Mac 录屏权限"));return; }
                     ui.status(mode,fps,j.optInt("peak"),j.optInt("press")!=0);
                     break;
+                case "desktopText":
+                    ui.desktopText(j.optInt("id"),Boolean.TRUE.equals(j.opt("ok")),j.optString("token",""));
+                    break;
                 case "pilot": ui.pilot(j); break;
                 case "skydive":
                     busyUntil=0;
@@ -210,6 +249,9 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                         if(talk.expired(now(),last) || talk.denied(j.optInt("press"),j.optInt("denied")))
                             interruptTalk(talk.id());
                     }
+                    break;
+                case "duplex":
+                    duplexState(j.optInt("press"),j.optString("state"));
                     break;
                 case "view":
                     var r=j.getJSONArray("rect");
@@ -255,44 +297,110 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         viewChanged=now();
         if (!closed) socket.send("{\"type\":\"view\",\"x\":"+x+",\"y\":"+y+",\"zoom\":"+zoom+"}");
     }
-    synchronized int down() {
-        int p=talk.begin(now(),last,hasFrame() && !mode.equals("off"));
+    int down() { return down(false); }
+    synchronized int down(boolean duplex) {
+        int p=talk.begin(now(),last,duplex ? canDuplex() : hasFrame() && !mode.equals("off"),duplex);
         if(p==0)return 0;
-        if(!socket.send("{\"type\":\"down\",\"press\":"+p+",\"beacon\":"+beacon+"}")) {
+        String option=duplex ? ",\"duplex\":true" : "";
+        if(!socket.send("{\"type\":\"down\",\"press\":"+p+",\"beacon\":"+beacon+option+"}")) {
             talk.end();
             return 0;
         }
-        new Thread(()->record(p),"PhoneMic").start();
+        if(!duplex)new Thread(()->record(p,false),"PhoneMic").start();
         return p;
     }
-    @SuppressLint("MissingPermission")
-    private void record(int p) {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
-        AudioRecord mic=null;
+    private synchronized void duplexState(int p,String state) {
+        if(!talk.duplex(p))return;
+        if("ready".equals(state)) {
+            if(talk.expired(now(),last)) { interruptTalk(p);return; }
+            if(!talk.startDuplex(p))return;
+            try {
+                desktopOutput=new VoiceReplyStream(error->interruptTalk(p),true);
+                desktopOutput.start();
+                new Thread(()->record(p,true),"DesktopMic").start();
+            } catch (RuntimeException ex) {
+                interruptTalk(p);
+                return;
+            }
+        } else {
+            release();
+        }
+        ui.duplexState(p,state);
+    }
+    synchronized void setDuplexMuted(boolean muted) {
+        talk.setMuted(muted);
+        notifyAll();
+    }
+    // Use the existing Android playback route (speaker or headphones) and
+    // attach AEC only to this recorder. Do not change system routing or mode.
+    private static AcousticEchoCanceler enableAec(AudioRecord mic) {
+        AcousticEchoCanceler effect=null;
+        boolean enabled=false;
         try {
+            if(AcousticEchoCanceler.isAvailable()) {
+                effect=AcousticEchoCanceler.create(mic.getAudioSessionId());
+                if(effect!=null){
+                    if(!effect.getEnabled())effect.setEnabled(true);
+                    enabled=effect.getEnabled();
+                }
+            }
+        } catch (RuntimeException ignored) { /* Optional on some devices. */ }
+        android.util.Log.i("MacPilotVoice","Desktop AEC enabled="+enabled);
+        return effect;
+    }
+    @SuppressLint("MissingPermission")
+    private void record(int p,boolean duplex) {
+        AudioRecord mic=null;
+        AcousticEchoCanceler aec=null;
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
             int channel=AudioFormat.CHANNEL_IN_MONO,format=AudioFormat.ENCODING_PCM_16BIT;
             int min=AudioRecord.getMinBufferSize(48000,channel,format);
             if (min<=0) throw new IllegalStateException();
-            mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,48000,channel,format,Math.max(min,3840));
+            int source=duplex ? MediaRecorder.AudioSource.VOICE_COMMUNICATION : MediaRecorder.AudioSource.VOICE_RECOGNITION;
+            mic=new AudioRecord(source,48000,channel,format,Math.max(min,3840));
             if (talk.id()!=p || closed) return;
-            mic.startRecording();
-            if (mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException();
+            if(duplex)aec=enableAec(mic);
             byte[] bytes=new byte[972];
             ByteBuffer header=ByteBuffer.wrap(bytes);
-            int seq=0;
+            int seq=0,version=talk.muteVersion();
+            boolean recording=false;
             while(!closed && talk.id()==p) {
+                if(duplex && !talk.canSend(p,version)) {
+                    if(recording)mic.stop();
+                    recording=false;
+                    synchronized(this) {
+                        while(!closed && talk.id()==p && talk.muted())wait();
+                        version=talk.muteVersion();
+                    }
+                    continue;
+                }
+                if(!recording) {
+                    mic.startRecording();
+                    if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException();
+                    recording=true;
+                }
                 int n=mic.read(bytes,12,960,AudioRecord.READ_BLOCKING);
                 if (n<=0) throw new IllegalStateException();
-                if (n!=960 || socket.queueSize()>4096 || now()-last>350) continue;
-                header.position(0);header.putInt(p).putInt(seq++).putInt(beacon);
+                if (n!=960 || now()-last>350) continue;
                 synchronized(this) {
-                    if (talk.id()==p && !closed) socket.send(ByteString.of(bytes));
+                    if (!closed && talk.canSend(p,version) && talk.hasMicRoom(socket.queueSize())) {
+                        header.position(0);header.putInt(p).putInt(seq++).putInt(beacon);
+                        if(!socket.send(ByteString.of(bytes)))interruptTalk(p);
+                    }
                 }
             }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            interruptTalk(p);
         } catch (RuntimeException ex) {
             interruptTalk(p);
         } finally {
-            if (mic!=null) mic.release();
+            try {
+                if(aec!=null)aec.release();
+            } finally {
+                if (mic!=null) mic.release();
+            }
         }
     }
     private synchronized void interruptTalk(int id) {
@@ -303,6 +411,11 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     synchronized void release() {
         int old=talk.end();
         if (old!=0) socket.send("{\"type\":\"up\",\"press\":"+old+"}");
+        notifyAll();
+        if(desktopOutput!=null) {
+            desktopOutput.stop();
+            desktopOutput=null;
+        }
     }
     private synchronized void locked(Boolean sharing,Boolean tailnet,String peer) {
         if(closed)return;

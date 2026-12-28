@@ -4,7 +4,7 @@ import types
 import unittest
 from unittest.mock import patch
 
-from desktop import enable_pointer
+from desktop import enable_pointer, enable_spaces, report
 from media import Screen, Voice
 from relay import Host, SocketSession
 
@@ -95,6 +95,56 @@ class PointerTests(unittest.IsolatedAsyncioTestCase):
         self.send("move")
         self.send("click")
         self.assertEqual([e[0] for e in self.events], ["down", "cancel"]*2)
+
+    @patch("desktop.emit")
+    def test_codex_on_desktop_phone_keeps_pointer_and_spaces(self, emit):
+        host = Host("", types.SimpleNamespace(state_dir=None), lock_probe=lambda: False)
+        self.addCleanup(host.auth.devices.db.close)
+        host.session, host.device = self.session, b"desktop"
+        host.auth.devices.remember(host.device)
+        enable_pointer(host, True)
+        enable_spaces(host, True)
+
+        self.send("down")
+        host.codex_device = host.device
+        status = report(host)
+        self.assertTrue(status["speaking"] and status["streaming"])
+        self.assertFalse(status["voiceBlocksInput"])
+        self.send("drag", x=.6)
+        self.send("up")
+        self.session.voice.tick()
+        self.send("click")
+        self.send("swipe", type="space", direction="right")
+        self.assertEqual([(c.args[0], c.kwargs.get("action") or c.kwargs.get("direction"))
+                          for c in emit.call_args_list],
+                         [("pointer", action) for action in ("down", "drag", "up", "click")]
+                         + [("space", "right")])
+        host.codex_device = None
+        self.assertFalse(report(host)["speaking"])
+        self.assertFalse(report(host)["voiceBlocksInput"])
+
+    @patch("desktop.emit")
+    def test_codex_does_not_override_mic_or_another_phones_call(self, emit):
+        host = Host("", types.SimpleNamespace(state_dir=None), lock_probe=lambda: False)
+        self.addCleanup(host.auth.devices.db.close)
+        host.session, host.device = self.session, b"desktop"
+        host.auth.devices.remember(host.device)
+        host.auth.devices.remember(b"other")
+        enable_pointer(host, True)
+        enable_spaces(host, True)
+        host.codex_device = host.device
+        self.send("down")
+        self.send("talk", type="down", press=1)
+        self.assertTrue(report(host)["voiceBlocksInput"])
+        self.send("swipe", type="space", direction="right")
+        self.send("move")
+        self.session.voice.mute()
+        host.codex_device = b"other"
+        self.assertTrue(report(host)["voiceBlocksInput"])
+        self.session.voice.tick()
+        self.send("click")
+        self.send("swipe", type="space", direction="left")
+        self.assertEqual([c.kwargs["action"] for c in emit.call_args_list], ["down", "cancel"])
 
     @patch("desktop.emit")
     def test_native_opt_in_revocation_and_lock(self, emit):

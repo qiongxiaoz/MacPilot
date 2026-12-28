@@ -135,14 +135,14 @@
     ]
   },
   {
-    "title": "Virtual mouse and display",
+    "title": "Desktop control and text input",
     "image": "access",
-    "body": "In Settings on the Mac, allow mouse control from paired phones and grant Accessibility. On your phone, tap Control and slide one finger to move the pointer. Tap anywhere to click at the pointer. Hold, then slide to drag. Lift to release.\n\nUse two fingers to pan or zoom. Select Fit to reset and Exit Control to return to viewing. In landscape the toolbar hides automatically and the microphone stays at the bottom center.",
+    "body": "In Mac settings, allow mouse control and grant Accessibility. On Android, select Control and tap a target to click. Tap Touch to switch to a trackpad. Hold and slide to drag, or pan and zoom with two fingers.\n\nAllow text input in Codex separately on the Mac. Hang up and stop audio forwarding, then tap the Codex text box. Tap Keyboard if needed. Type or dictate with your keyboard, select Insert, review the text and send it in Codex.",
     "actions": [],
     "help": [
       {
         "title": "Virtual mouse not responding",
-        "body": "Update both apps and enable Accessibility and mouse control on the Mac. Mute the microphone, select Control, then slide to position the pointer. Press and hold before dragging. Exit Control to double-tap for zoom.",
+        "body": "Update both apps and enable Accessibility and mouse control on the Mac. Select Control, then tap Touch to switch to the trackpad. Mouse control remains available during two-way audio. Text input pauses.",
         "open": "mouse"
       },
       {

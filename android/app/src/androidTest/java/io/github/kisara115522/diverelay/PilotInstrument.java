@@ -16,10 +16,14 @@ final class PilotInstrument {
     }
 
     private static void press(View root,String label) {
+        pressLiteral(root,tr(label));
+    }
+
+    private static void pressLiteral(View root,String label) {
         ArrayList<View> matches = new ArrayList<>();
-        root.findViewsWithText(matches, tr(label), View.FIND_VIEWS_WITH_TEXT);
+        root.findViewsWithText(matches, label, View.FIND_VIEWS_WITH_TEXT);
         for (View v : matches) {
-            if (v instanceof TextView && tr(label).contentEquals(((TextView)v).getText()) && v.performClick()) return;
+            if (v instanceof TextView && label.contentEquals(((TextView)v).getText()) && v.performClick()) return;
         }
         throw new AssertionError("no button "+label);
     }
@@ -108,6 +112,21 @@ final class PilotInstrument {
                 check(sent.get(8).equals("open=wx"),"preserved pending command");
                 panel.receive(new JSONObject("{seq:9,opened:true}"));
                 check(panel.dialog.isShowing(),"standalone panel closed");
+                input.setText(LocalCommands.fromSpeech("打开 口袋是"));
+                run.performClick();
+                check(sent.get(9).equals("status=null"),"refresh catalog for Codex");
+                panel.receive(new JSONObject("{seq:10,apps:[{id:'other',name:'ChatGPT Helper'},{id:'chat',name:'ChatGPT'}]}"));
+                check(sent.get(10).equals("open=chat"),"resolve spoken Codex to the Mac app handle");
+                panel.receive(new JSONObject("{seq:11,opened:true}"));
+                TextView note=root.findViewWithTag("pilot:note");
+                check(note.getText().toString().contains("ChatGPT"),"show the actual Mac app name");
+                // Speech examples stay in Mandarin in every display language.
+                pressLiteral(root,"打开代码工具");
+                run.performClick();
+                panel.receive(new JSONObject("{seq:12,apps:[{id:'chat2',name:'ChatGPT',active:true}]}"));
+                check(sent.get(12).equals("open=chat2"),"use the latest app handle for the Chinese command");
+                panel.receive(new JSONObject("{seq:13,opened:true}"));
+                check(String.format(tr("「%s」已在 Mac 前台。"),"ChatGPT").contentEquals(note.getText()),"already active app");
                 root.findViewWithTag("pilot:CLIP").performClick();
                 text=root.findViewWithTag("pilot:clip");
                 check("中文🙂!".contentEquals(text.getText()),"lost draft");

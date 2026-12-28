@@ -30,21 +30,42 @@ public final class MainActivity extends Activity {
     SurfaceView surface;
     FrameLayout offline;
     TextView reconnectButton,returnHome,connectionIssue;
-    TextView help,status,details,talk,rotate,modeText,operate,autoRotate,leave,fit,voiceMode;
+    TextView help,status,details,talk,rotate,modeText,operate,autoRotate,leave,fit,fill,voiceMode;
     View topShade,bottomShade;
     boolean liveMic,compactControls;
+    private boolean duplexMode,duplexReady,duplexMuted;
+    private boolean duplexFocusPaused;
+    private long rotationUntil;
+    private final Runnable focusTimeout=()->{if(duplexFocusPaused)release();};
+    private LinearLayout duplexBar;
+    private TextView duplexStatus,duplexMute;
+    android.app.AlertDialog voicePicker;
+    private boolean fillDesktop;
+    private VideoLayout videoImage;
+    private boolean cropGesture;
     private boolean showMenu;
     boolean controlling;
+    private boolean directTouch=true;
+    private TextView touchMode,keyboard;
+    final DesktopTextInput desktopText=new DesktopTextInput(this);
+    private boolean controlHintShown;
     private PilotPanel pilot;
+    private CodexVoicePanel codex;
+    private LinearLayout callBar;
+    private TextView callMute,desktopTools,voiceSide,desktopCall;
+    private boolean voiceOnLeft;
     private PointerOverlay pointer;
+    private android.window.OnBackInvokedCallback controlBack;
     private final SpaceSwipe spaceSwipe=new SpaceSwipe();
     void cancelPointer(){
         spaceSwipe.cancel();
         if(pointer!=null)pointer.cancel();
     }
     private void removePointer(){
+        desktopText.close();
         spaceSwipe.cancel();
         if(pointer==null)return;
+        if(controlling)setControl(false);
         pointer.cancel();
         root.removeView(pointer);
         pointer=null;
@@ -77,7 +98,7 @@ public final class MainActivity extends Activity {
     long lastView;
     String audio="off";
     final Runnable hide=()->{if(live&&link!=null&&(wide() || heldPress!=0)&&(heldPress==0||liveMic))bars(false);};
-    final Runnable finalView=()->{if(link!=null) link.view(x,y,z);};
+    final Runnable finalView=()->{if(link!=null){lastView=Link.now();link.view(x,y,z);}};
 
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     boolean wide(){return root.getWidth()>root.getHeight();}
@@ -218,9 +239,13 @@ public final class MainActivity extends Activity {
         }
     }
     void showHome(String error) {
+        if(voicePicker!=null)voicePicker.dismiss();
+        closeCodex();
         removePointer();
         ++screenId;
         loginRequested=false;live=false;heldPress=0;controlling=false;audio="off";width=16;height=10;
+        fillDesktop=false;
+        voiceOnLeft=false;
         ui.removeCallbacks(hide);ui.removeCallbacks(finalView);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -599,6 +624,10 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
+        if(code==CodexVoicePanel.MIC_PERMISSION){
+            if(codex!=null)codex.permissionResult(results);
+            return;
+        }
         if(code==61){
             toast(results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED ?
                  tr("麦克风已就绪，请再次操作语音按钮") : tr("麦克风未授权，可以输入文字指令。"));
@@ -627,9 +656,85 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // Keep the existing surface, decoder, and paired desktop link mounted.
+    private void openCodex(){
+        if(!live || !foreground || link==null || !link.hasFrame() || pilot!=null)return;
+        release();
+        cancelPointer();
+        if(controlling)setControl(false);
+        if(codex==null){
+            codex=new CodexVoicePanel(this,this);
+            codex.visible=true;
+            callBar=box(false);
+            callBar.setTag("voice:bar");
+            callBar.setGravity(Gravity.CENTER);
+            // Gaps between the call buttons must not click through to the desktop.
+            callBar.setClickable(true);
+            callBar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            TextView expand=button("Codex",true,v->openCodex());
+            expand.setTag("voice:expand");
+            expand.setContentDescription(tr("展开 Codex 通话"));
+            expand.setOnLongClickListener(v->{
+                if(!floating)return false;
+                swapVoiceSide();
+                return true;
+            });
+            callMute=button(tr("静音"),false,v->{
+                if(codex==null)return;
+                codex.toggleMute();
+                updateCallMute();
+            });
+            callMute.setTag("voice:mute");
+            TextView hangup=button(tr("挂断"),false,v->closeCodex());
+            hangup.setTextColor(0xffffa39b);
+            hangup.setTag("voice:hangup");
+            for(TextView item:new TextView[]{expand,callMute,hangup}){
+                item.setPadding(dp(5),0,dp(5),0);
+                callBar.addView(item,new LinearLayout.LayoutParams(0,MATCH,1));
+            }
+            root.addView(callBar,new FrameLayout.LayoutParams(WRAP,dp(48),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+            root.addView(codex.view,MATCH,MATCH);
+            voiceMode.setEnabled(false);
+            desktopTools.setEnabled(false);
+            layoutVideo();
+        }
+        expandCodex();
+    }
+    private void updateCallMute(){
+        callMute.setText(codex.muted()?tr("恢复麦克风"):tr("静音"));
+    }
+    void expandCodex(){
+        if(codex==null)return;
+        cancelPointer();
+        ui.removeCallbacks(hide);
+        callBar.setVisibility(View.GONE);
+        codex.view.setVisibility(View.VISIBLE);
+        codex.view.bringToFront();
+        codex.view.scrollTo(0,0);
+    }
+    void leaveCodexPanel(){
+        if(codex==null)return;
+        if(!codex.connected()){closeCodex();return;}
+        codex.view.setVisibility(View.GONE);
+        updateCallMute();
+        callBar.setVisibility(View.VISIBLE);
+        bars(!wide(),false);
+    }
+    void closeCodex(){
+        if(codex==null)return;
+        codex.stop();
+        root.removeView(codex.view);
+        root.removeView(callBar);
+        codex=null;callBar=null;callMute=null;
+        desktopTools.setEnabled(true);
+        voiceMode.setEnabled(true);
+        CaptureSettings.apply(getWindow(),capture.allowed(CaptureSettings.Page.DESKTOP));
+        if(live){layoutVideo();bars(true,false);}
+    }
+
     private void openPilot(boolean toolsOnly){
         Link current=link;
-        if(current==null || pilot!=null)return;
+        if(current==null || pilot!=null || codex!=null)return;
         release();
         ui.removeCallbacks(hide);
         PilotPanel panel=new PilotPanel(this,(action,value)->link==current ? current.pilot(action,value) : 0,toolsOnly);
@@ -687,7 +792,9 @@ public final class MainActivity extends Activity {
 
     void showPlayer(){
         removePointer();
+        videoImage=null;
         pointer=new PointerOverlay(this);
+        pointer.setDirect(directTouch);
         root.addView(pointer,MATCH,MATCH);
         connecting=false;
         live=true;
@@ -702,7 +809,9 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(Color.BLACK);
         immersive(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        liveMic=false;
+        ui.removeCallbacks(focusTimeout);
+        liveMic=duplexMode=duplexReady=duplexMuted=duplexFocusPaused=false;
+        rotationUntil=0;
         showMenu=false;
         topShade=new View(this);
         bottomShade=new View(this);
@@ -725,11 +834,21 @@ public final class MainActivity extends Activity {
         TextView apps=button(tr("工具"),false,v->{
             if(link!=null && link.hasFrame())openPilot(false);
         });
-        top.addView(apps,WRAP,dp(44));
+        desktopTools=apps;
+        apps.setPadding(dp(6),0,dp(6),0);
+        top.addView(apps,dp(52),dp(44));
+        gap(top,4);
+        TextView voice=button("Codex",false,v->openCodex());
+        desktopCall=voice;
+        voice.setTag("desktop:codex");
+        voice.setContentDescription(tr("Codex 语音通话"));
+        voice.setPadding(dp(4),0,dp(4),0);
+        voice.setTextColor(MINT);
+        top.addView(voice,dp(58),dp(44));
         gap(top,6);
-        top.addView(status,WRAP,dp(44));
-        grow(top,new Space(this));
+        top.addView(status,new LinearLayout.LayoutParams(0,dp(44),1));
         rotate=button(tr("横屏"),false,v->{
+            rotationUntil=Link.now()+1000;
             setRequestedOrientation(wide()?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             bars(true);
         });
@@ -751,10 +870,18 @@ public final class MainActivity extends Activity {
         PlayerChrome.panel(meta);
         grow(bottom,meta);
         gap(bottom,8);
-        fit=button(tr("全景"),false,v->{setView(.5,.5,1);bars(true);});
+        fit=button(tr("全景"),false,v->selectView(false));
         bottom.addView(fit);
+        fill=button(tr("铺满"),false,v->selectView(true));
+        fill.setTag("desktop:fill");
+        var fillParams=new LinearLayout.LayoutParams(WRAP,WRAP);
+        fillParams.setMarginStart(dp(6));
+        bottom.addView(fill,fillParams);
+        voiceSide=button(tr("换边"),false,v->swapVoiceSide());
+        voiceSide.setTag("desktop:voiceSide");
+        bottom.addView(voiceSide,new LinearLayout.LayoutParams(fillParams));
         root.addView(bottom,new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.BOTTOM|Gravity.START));
-        voiceMode=button(tr("按键"),false,v->switchVoiceMode());
+        voiceMode=button(tr("按键"),false,v->chooseVoiceMode());
         root.addView(voiceMode,new FrameLayout.LayoutParams(WRAP,dp(46),Gravity.BOTTOM|Gravity.END));
         talk=button(tr("按住说话"),true,v->{
             if(!liveMic)return;
@@ -772,6 +899,7 @@ public final class MainActivity extends Activity {
         });
         floating=wide();
         root.addView(talk,new FrameLayout.LayoutParams(dp(184),dp(56),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+        addDuplexBar();
         x=y=.5;z=1;chrome=true;
         operate=button(tr("操控"),false,v->{
             if(!controlling && (link==null || !link.canClick())){
@@ -782,12 +910,28 @@ public final class MainActivity extends Activity {
                 problem(tr("虚拟鼠标需要更新 Mac 主机"),"mouse");
                 return;
             }
-            release();
+            if(!duplexActive())release();
             setControl(!controlling);
             bars(!controlling);
         });
         var o=new FrameLayout.LayoutParams(WRAP,dp(46),Gravity.BOTTOM|Gravity.END);
         root.addView(operate,o);
+        touchMode=button("",false,v->{
+            desktopText.close();
+            directTouch=!directTouch;
+            pointer.setDirect(directTouch);
+            styleTouchMode();
+            toast(touchHint());
+        });
+        touchMode.setTag("desktop:touchMode");
+        styleTouchMode();
+        keyboard=button(tr("键盘"),false,v->desktopText.manual());
+        keyboard.setTag("desktop:keyboard");
+        PlayerChrome.button(keyboard,"",false);
+        for(TextView button:new TextView[]{touchMode,keyboard}){
+            button.setVisibility(View.GONE);
+            root.addView(button,new FrameLayout.LayoutParams(WRAP,dp(46)));
+        }
         gestures();
         layoutVideo();
         bars(!floating,false);
@@ -847,8 +991,12 @@ public final class MainActivity extends Activity {
             scheduleRetry();
         });}
         public void rect(double cx,double cy,double zoom){post(()->{
-            if(Link.now()-lastView>60){x=cx;y=cy;z=zoom;}
+            // A reply to an earlier pinch must not overwrite the queued final zoom.
+            if(!ui.hasCallbacks(finalView) && Link.now()-lastView>60){x=cx;y=cy;z=zoom;}
         });}
+        public void desktopText(int id,boolean ok,String token){
+            post(()->desktopText.response(id,ok,token));
+        }
         public void pilot(org.json.JSONObject result){
             post(()->{if(pilot!=null)pilot.receive(result);});
         }
@@ -860,6 +1008,25 @@ public final class MainActivity extends Activity {
             release();
             problem(tr("语音已暂停，请检查连接和麦克风权限。"),"sound");
         });}
+        public void duplexState(int press,String state){post(()->{
+            if(!duplexActive() || heldPress!=press)return;
+            if("ready".equals(state)){
+                duplexReady=true;
+                styleTalk();
+                return;
+            }
+            release();
+            String reason;
+            switch(state){
+                case "unsupported": reason=tr("双向语音需要 macOS 14.2 或更高版本。");break;
+                case "codex": reason=tr("请在 Mac 上打开 Codex 桌面端和语音界面后重试。");break;
+                case "permission": reason=tr("无法接收 Codex 声音。请检查 Mac 的系统音频录制权限后重试。");break;
+                case "input": reason=tr("请将 Mac 声音输入切换到 Skydive Mobile Mic 后重试。");break;
+                case "ended": reason=tr("双向语音已停止。请在 Mac 上检查 Codex 通话。");break;
+                default: reason=duplexHelp();
+            }
+            problem(reason,"sound");
+        });}
         public void status(String mode,int fps,int level,boolean active) {
             post(()->{
                 boolean changed=!mode.equals(audio);
@@ -867,6 +1034,7 @@ public final class MainActivity extends Activity {
                 if(!live)return;
                 boolean enabled=!mode.equals("off");
                 if(controlling && (link==null || !link.canPoint()))setControl(false);
+                desktopText.refresh();
                 boolean hasMenu=link!=null && link.canControl();
                 status.setText(hasMenu ? "Skydive" : mode.equals("meter")?tr("仅测音"):enabled?tr("已连接"):tr("仅观看"));
                 status.setEnabled(hasMenu);
@@ -875,7 +1043,7 @@ public final class MainActivity extends Activity {
                 modeText.setText(active?input:width+" × "+height);
                 details.setText(String.format(Locale.ROOT,"%d fps  ·  %.1f×",fps,z));
                 if(changed || enabled!=talk.isEnabled()){
-                    if(!enabled || mode.equals("meter")){release();liveMic=false;}
+                    if(!enabled || mode.equals("meter")){release();liveMic=duplexMode=false;}
                     layoutVideo();
                 }
                 if(heldPress!=0 && mode.equals("meter"))talk.setText(input);
@@ -885,6 +1053,8 @@ public final class MainActivity extends Activity {
     // Keep the video surface mounted, with no gestures, mic or controls
     // until an explicit reconnect has decoded its own first frame.
     void showOffline(String reason){
+        if(voicePicker!=null)voicePicker.dismiss();
+        closeCodex();
         removePointer();
         ++screenId;
         cancelRetry();
@@ -896,7 +1066,7 @@ public final class MainActivity extends Activity {
         clearIssue();
         if(offline==null){
             root.setOnTouchListener(null);
-            for(View v:new View[]{top,bottom,operate,talk,voiceMode,topShade,bottomShade})root.removeView(v);
+            for(View v:new View[]{top,bottom,operate,talk,voiceMode,duplexBar,topShade,bottomShade,touchMode,keyboard})root.removeView(v);
             offline=new FrameLayout(this);
             offline.setBackgroundColor(0x85000000);
             offline.setClickable(true);
@@ -926,16 +1096,19 @@ public final class MainActivity extends Activity {
         showHome(reason);
     }
     void startVoice(){
+        if(desktopText.open())return;
+        desktopText.close();
         cancelPointer();
         clearIssue();
-        if(heldPress!=0 || !live || !foreground || !hasWindowFocus() || link==null || !link.hasFrame()
+        if(codex!=null || heldPress!=0 || !live || !foreground || !hasWindowFocus() || link==null || !link.hasFrame()
                 || audio.equals("off") || (liveMic && audio.equals("meter")))return;
-        if(liveMic && controlling)setControl(false);
+        if(duplexMode && !link.canDuplex()){problem(duplexHelp(),"sound");return;}
+        if(liveMic && !duplexMode && controlling)setControl(false);
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},60);
             return; // A permission grant never starts the microphone.
         }
-        heldPress=link.down();
+        heldPress=link.down(duplexMode);
         if(heldPress==0){problem(tr("连接尚未就绪。请等待桌面画面载入后启动语音。"),"sound");return;}
         ui.removeCallbacks(hide);
         styleTalk();
@@ -943,19 +1116,70 @@ public final class MainActivity extends Activity {
     }
     void release() {
         if(link!=null)link.release();
+        ui.removeCallbacks(focusTimeout);
+        duplexReady=duplexMuted=duplexFocusPaused=false;
         if(heldPress!=0){heldPress=0;styleTalk();if(!floating && live)bars(true);}
     }
-    void switchVoiceMode(){
-        if(!live || link==null)return;
+    private boolean duplexActive(){return duplexMode && heldPress!=0;}
+    boolean voiceBlocksInput(){return heldPress!=0 && !duplexReady;}
+    private String duplexHelp(){
+        return tr("请在 MacPilot 主机选择「手机麦克风」，允许双向语音，等桌面画面正常后重试。");
+    }
+    private void addDuplexBar(){
+        duplexBar=box(false);
+        duplexBar.setTag("duplex:bar");
+        duplexBar.setGravity(Gravity.CENTER);
+        duplexBar.setClickable(true);
+        duplexBar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        duplexBar.setVisibility(View.GONE);
+        duplexStatus=button("",true,v->{if(floating)swapVoiceSide();});
+        duplexStatus.setTag("duplex:state");
+        duplexMute=button("",false,v->{
+            if(!duplexActive() || !duplexReady || duplexFocusPaused || link==null)return;
+            duplexMuted=!duplexMuted;
+            link.setDuplexMuted(duplexMuted);
+            styleTalk();
+        });
+        duplexMute.setTag("duplex:mute");
+        TextView stop=button(tr("停止"),false,v->{
+            release();
+            toast(tr("已停止转发。请在 Codex 窗口挂断通话。"));
+        });
+        stop.setTag("duplex:stop");
+        stop.setTextColor(0xffffa39b);
+        stop.setContentDescription(tr("停止双向语音转发"));
+        for(TextView item:new TextView[]{duplexStatus,duplexMute,stop}){
+            item.setPadding(dp(4),0,dp(4),0);
+            duplexBar.addView(item,new LinearLayout.LayoutParams(0,MATCH,1));
+        }
+        root.addView(duplexBar,new FrameLayout.LayoutParams(WRAP,dp(48),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+    }
+    private void chooseVoiceMode(){
+        if(codex!=null || !live || link==null || voicePicker!=null)return;
         release();
-        if(controlling)setControl(false);
-        if(audio.equals("meter") || audio.equals("off")){
+        int generation=screenId;
+        voicePicker=new android.app.AlertDialog.Builder(this).setTitle(tr("语音模式"))
+            .setSingleChoiceItems(new String[]{tr("按键语音"),tr("实时语音"),tr("双向语音 · Codex")},
+                duplexMode?2:liveMic?1:0,(dialog,index)->{
+                    dialog.dismiss();
+                    if(generation==screenId)selectVoiceMode(index);
+                }).setNegativeButton(tr("取消"),null)
+                .setOnDismissListener(dialog->{if(voicePicker==dialog)voicePicker=null;}).show();
+    }
+    void selectVoiceMode(int index){
+        if(codex!=null || !live || link==null)return;
+        release();
+        if(index==2 && !link.canDuplex()){problem(duplexHelp(),"sound");return;}
+        if(index!=0 && (audio.equals("meter") || audio.equals("off"))){
             problem(tr("实时语音需要在 Mac 启用「手机麦克风」模式。"),"sound");
             return;
         }
-        liveMic=!liveMic;
+        duplexMode=index==2;
+        liveMic=index!=0;
+        if(controlling && !duplexMode)setControl(false);
         updateVoiceMode();styleTalk();bars(true);
-        talk.announceForAccessibility(liveMic?tr("实时语音"):tr("按键语音"));
+        talk.announceForAccessibility(voiceModeLabel());
+        if(duplexMode)toast(tr("点麦克风开始转发，在 Mac 的 Codex 窗口通话。停止转发后声音会回到 Mac。"));
     }
     void tool(TextView view,String label,String kind,boolean selected,boolean iconOnly){
         view.setText(iconOnly?"":label);
@@ -963,29 +1187,86 @@ public final class MainActivity extends Activity {
         view.setTooltipText(label);
         PlayerChrome.button(view,kind,selected);
     }
+    private String voiceModeLabel(){
+        return duplexMode?tr("双向语音"):liveMic?tr("实时语音"):tr("按键语音");
+    }
     void updateVoiceMode(){
-        String label=liveMic?tr("实时语音"):tr("按键语音");
+        String label=voiceModeLabel();
         tool(voiceMode,label,"mode",liveMic,compactControls);
-        voiceMode.setContentDescription(tr("切换按键语音和实时语音")+" · "+label);
+        voiceMode.setContentDescription(tr("语音模式")+" · "+label);
     }
     void styleTalk(){
+        keyboard.setVisibility(textAllowed()?View.VISIBLE:View.GONE);
         boolean sending=heldPress!=0,enabled=!audio.equals("off");
+        desktopCall.setEnabled(!duplexActive());
+        desktopCall.setAlpha(duplexActive()?.45f:1f);
+        voiceMode.setEnabled(codex==null && !duplexActive());
         talk.setEnabled(enabled);
-        talk.setVisibility(enabled ? View.VISIBLE:View.GONE);
-        talk.setText(liveMic ? (sending?tr("语音传输中 · 静音"):tr("开启麦克风")) :
-            sending?tr("松开停止"):audio.equals("meter")?tr("按住测音"):tr("按住说话"));
+        talk.setVisibility(enabled && codex==null && !duplexActive() ? View.VISIBLE:View.GONE);
+        duplexBar.setVisibility(duplexActive()?View.VISIBLE:View.GONE);
+        if(duplexActive()){
+            duplexStatus.setText(!duplexReady?tr("连接中…"):duplexMuted?tr("已静音"):tr("双向"));
+            duplexStatus.setClickable(floating);
+            duplexStatus.setContentDescription(duplexStatus.getText()+(floating?" · "+tr("换边"):""));
+            duplexMute.setEnabled(duplexReady);
+            duplexMute.setText(duplexMuted?tr("开麦"):tr("静音"));
+        }
+        String label=duplexMode?tr("开启双向语音"):liveMic ? (sending?tr("语音传输中 · 静音"):tr("开启麦克风")) :
+            sending?tr("松开停止"):audio.equals("meter")?tr("按住测音"):tr("按住说话");
+        boolean iconOnly=floating && !sending;
+        talk.setText(iconOnly?"":label);
+        talk.setContentDescription(label);
+        if(floating){
+            var pill=(FrameLayout.LayoutParams)talk.getLayoutParams();
+            pill.width=dp(iconOnly?48:164);
+            talk.setLayoutParams(pill);
+        }
         PlayerChrome.voice(talk,liveMic,sending,floating);
     }
-    void styleControl(){
-        tool(operate,controlling?tr("退出操控"):tr("操控"),"pointer",controlling,compactControls);
+    boolean textAllowed(){
+        return live && controlling && foreground && link!=null && heldPress==0 && codex==null &&
+            pilot==null && desktop==null && voicePicker==null;
+    }
+    boolean desktopClick(Link current,double x,double y){
+        if(current!=link || !current.pointer("click",x,y))return false;
+        desktopText.afterClick();
+        return true;
+    }
+    private void styleTouchMode(){
+        tool(touchMode,directTouch?tr("直触"):tr("触控板"),"",false,false);
+        touchMode.setContentDescription(directTouch?tr("直触，点按切换到触控板"):tr("触控板，点按切换到直触"));
+    }
+    private String touchHint(){
+        return directTouch?tr("轻点直接点击，长按拖动，双指缩放或平移。"):
+            tr("单指移动指针，轻触单击，长按拖拽。双指缩放或平移。");
     }
     void setControl(boolean enabled){
+        desktopText.close();
         cancelPointer();
         controlling=enabled;
+        if(Build.VERSION.SDK_INT>=33){
+            if(enabled && controlBack==null){
+                controlBack=this::exitControl;
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,controlBack);
+            }else if(!enabled && controlBack!=null){
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(controlBack);
+                controlBack=null;
+            }
+        }
         if(pointer!=null)pointer.setVisibility(enabled?View.VISIBLE:View.GONE);
-        if(enabled)toast(tr("单指移动指针，轻触单击，长按拖拽。双指缩放或平移。"));
-        styleControl();
+        if(enabled && !controlHintShown){
+            controlHintShown=true;
+            toast(touchHint());
+        }
+        touchMode.setVisibility(enabled?View.VISIBLE:View.GONE);
+        layoutVideo();
         operate.setVisibility(chrome || controlling ? View.VISIBLE:View.GONE);
+    }
+    private void exitControl(){
+        if(!live || !controlling)return;
+        setControl(false);
+        bars(true);
     }
     void bars(boolean visible){bars(visible,true);}
     void bars(boolean visible,boolean animate){
@@ -1010,34 +1291,70 @@ public final class MainActivity extends Activity {
         else disconnect(tr("已结束串流。请在 Mac 确认 Skydive 已停止。"));
     }
     void disconnect(String reason){cancelRetry();endLogin();if(link!=null)link.fail(reason);}
+    private void swapVoiceSide(){
+        if(!live || !floating)return;
+        cancelPointer();
+        voiceOnLeft=!voiceOnLeft;
+        layoutVideo();
+        if(chrome)bars(true);
+    }
+    private void selectView(boolean fill){
+        cancelPointer();
+        fillDesktop=fill;
+        videoImage=null;
+        // Local cropping keeps the remote zoom at 1 so Space swipes still work.
+        if(z!=1)setView(.5,.5,1);
+        layoutVideo();
+        bars(true);
+    }
+    void panCrop(int dx,int dy){
+        if(videoImage==null || !floating || !fillDesktop || z!=1)return;
+        VideoLayout next=videoImage.panBy(dx,dy);
+        if(next!=videoImage)placeVideo(next);
+    }
+    private void placeVideo(VideoLayout image){
+        videoImage=image;
+        var video=(FrameLayout.LayoutParams)surface.getLayoutParams();
+        video.gravity=Gravity.TOP|Gravity.LEFT;
+        video.width=image.width;
+        video.height=image.height;
+        video.leftMargin=image.left;
+        video.topMargin=image.top;
+        surface.setLayoutParams(video);
+        if(pointer!=null)pointer.setVideoLayout(image);
+    }
     void layoutVideo(){
         if(!live || root.getWidth()==0 || root.getHeight()==0 || surface==null || width<1 || height<1)return;
         boolean rotated=floating!=wide();
         floating=wide();
-        if(rotated)release();
+        if(rotated && !duplexActive())release();
         WindowInsets insets=root.getRootWindowInsets();
-        int safeBottom=0,safeTop=0,side=dp(floating?24:14);
+        int safeBottom=0,safeTop=0,side=dp(floating?24:14),leftEdge=dp(12),rightEdge=dp(12);
         if(insets!=null && Build.VERSION.SDK_INT>=30){
             Insets safe=insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             safeBottom=safe.bottom; safeTop=safe.top; side=Math.max(side,Math.max(safe.left,safe.right)+dp(8));
+            // Place the floating controls near the edge even if the hidden navigation bar is wide.
+            Insets keepClear=insets.getInsets(WindowInsets.Type.displayCutout()|WindowInsets.Type.mandatorySystemGestures());
+            leftEdge=Math.max(leftEdge,keepClear.left+dp(8));
+            rightEdge=Math.max(rightEdge,keepClear.right+dp(8));
         }else if(insets!=null){
             safeBottom=insets.getStableInsetBottom();
             safeTop=insets.getStableInsetTop();
+            leftEdge=Math.max(leftEdge,insets.getStableInsetLeft()+dp(8));
+            rightEdge=Math.max(rightEdge,insets.getStableInsetRight()+dp(8));
         }
+        int voiceEdge=voiceOnLeft?leftEdge:rightEdge;
         int edge=Math.max(dp(16),safeBottom+dp(8));
         int room=root.getWidth()-2*side;
-        int pillWidth=Math.min(room,dp(floating?164:184));
         int pillHeight=dp(floating?48:56);
-        int reserve=audio.equals("off")?0:edge+pillHeight+dp(5);
-        VideoLayout image=VideoLayout.fit(root.getWidth(),root.getHeight(),width,height,reserve);
-        var video=new FrameLayout.LayoutParams(image.width,image.height,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
-        video.topMargin=image.top;
-        surface.setLayoutParams(video);
-        if(pointer!=null)pointer.invalidate();
-        int wing=(room-pillWidth)/2-dp(10);
-        boolean sameRow=floating && wing>=dp(174);
-        int toolsY=sameRow?edge:edge+pillHeight+dp(12);
-        compactControls=(sameRow?wing:room/2)<dp(256);
+        int reserve=floating || (codex==null && audio.equals("off"))?0:edge+pillHeight+dp(5);
+        boolean crop=floating && fillDesktop;
+        VideoLayout image=crop?VideoLayout.fill(root.getWidth(),root.getHeight(),width,height)
+            :VideoLayout.fit(root.getWidth(),root.getHeight(),width,height,reserve);
+        // Updating voice controls does not move a panned desktop.
+        placeVideo(crop && videoImage!=null && image.sameSize(videoImage)?videoImage:image);
+        int toolsY=floating?edge:edge+pillHeight+dp(12);
+        compactControls=room<dp(floating?620:512);
         var t=(FrameLayout.LayoutParams)top.getLayoutParams();
         t.setMargins(side,Math.max(dp(12),safeTop+dp(6)),side,0);
         top.setLayoutParams(t);
@@ -1045,33 +1362,92 @@ public final class MainActivity extends Activity {
         bottomShade.getLayoutParams().height=toolsY+dp(104);
         PlayerChrome.button(status,"menu",showMenu);
         boolean shortTop=room<dp(560);
-        autoRotate.setVisibility(room<dp(335)?View.GONE:View.VISIBLE);
+        autoRotate.setVisibility(room<dp(370)?View.GONE:View.VISIBLE);
         tool(autoRotate,tr("自动"),"auto",false,shortTop);
         tool(rotate,floating?tr("竖屏"):tr("横屏"),"rotate",false,shortTop);
         tool(leave,tr("断开"),"disconnect",false,shortTop);
-        tool(fit,tr("全景"),"fit",false,compactControls);
-        styleControl();updateVoiceMode();styleTalk();
+        fit.setSelected(floating && !crop);
+        fill.setSelected(crop);
+        fill.setVisibility(floating?View.VISIBLE:View.GONE);
+        tool(fit,tr("全景"),floating?"view":"fit",fit.isSelected(),!floating && compactControls);
+        tool(fill,tr("铺满"),"view",crop,false);
+        boolean canSwap=floating && (codex!=null || !audio.equals("off"));
+        voiceSide.setVisibility(canSwap?View.VISIBLE:View.GONE);
+        PlayerChrome.button(voiceSide,"view",false);
+        String swapLabel=voiceOnLeft?tr("将语音控件移到右侧"):tr("将语音控件移到左侧");
+        voiceSide.setContentDescription(swapLabel);
+        voiceSide.setTooltipText(swapLabel);
+        updateVoiceMode();styleTalk();
         var pill=(FrameLayout.LayoutParams)talk.getLayoutParams();
-        pill.width=pillWidth; pill.height=pillHeight; pill.bottomMargin=edge;
+        int dock=voiceOnLeft?Gravity.LEFT:Gravity.RIGHT;
+        pill.gravity=floating?Gravity.CENTER_VERTICAL|dock:Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL;
+        if(!floating)pill.width=Math.min(room,dp(184));
+        pill.height=pillHeight;
+        pill.leftMargin=floating && voiceOnLeft?voiceEdge:0;
+        pill.rightMargin=floating && !voiceOnLeft?voiceEdge:0;
+        pill.bottomMargin=floating?0:edge;
         talk.setLayoutParams(pill);
+        if(callBar!=null)layoutCallBar(callBar,room,voiceEdge,edge,t.topMargin+dp(52),dock);
+        layoutCallBar(duplexBar,room,voiceEdge,edge,t.topMargin+dp(52),dock);
         var mode=(FrameLayout.LayoutParams)voiceMode.getLayoutParams();
         mode.width=compactControls?dp(46):dp(126);
         mode.setMarginEnd(side);mode.bottomMargin=toolsY;
         voiceMode.setLayoutParams(mode);
-        var control=(FrameLayout.LayoutParams)operate.getLayoutParams();
-        control.width=compactControls?dp(46):dp(120);
-        control.setMarginEnd(side+mode.width+dp(8));control.bottomMargin=toolsY;
-        operate.setLayoutParams(control);
+        int controlWidth=compactControls?dp(46):dp(120);
+        // Keep the exit target stationary when the keyboard option disappears during a call.
+        int opposite=voiceOnLeft?Gravity.RIGHT:Gravity.LEFT;
+        int middle=(root.getHeight()-dp(46))/2;
+        int gap=dp(floating?54:28);
+        for(TextView item:new TextView[]{touchMode,keyboard}){
+            var itemParams=new FrameLayout.LayoutParams(WRAP,dp(46),Gravity.TOP|opposite);
+            if(voiceOnLeft)itemParams.rightMargin=rightEdge;else itemParams.leftMargin=leftEdge;
+            itemParams.topMargin=Math.max(0,middle+(item==touchMode?-gap:gap));
+            item.setLayoutParams(itemParams);
+        }
+        if(floating && controlling){
+            // Leave the desktop corners free. Follow the voice dock on its opposite edge.
+            boolean iconOnly=room<dp(380);
+            var exit=new FrameLayout.LayoutParams(iconOnly?dp(48):WRAP,dp(48),Gravity.CENTER_VERTICAL|opposite);
+            if(voiceOnLeft)exit.rightMargin=rightEdge;else exit.leftMargin=leftEdge;
+            operate.setLayoutParams(exit);
+            tool(operate,tr("退出操控"),iconOnly?"pointer":"",true,iconOnly);
+        }else{
+            var control=new FrameLayout.LayoutParams(controlWidth,dp(46),Gravity.BOTTOM|Gravity.END);
+            control.setMarginEnd(side+mode.width+dp(8));control.bottomMargin=toolsY;
+            operate.setLayoutParams(control);
+            tool(operate,controlling?tr("退出操控"):tr("操控"),"pointer",controlling,compactControls);
+        }
         var panel=(FrameLayout.LayoutParams)bottom.getLayoutParams();
-        panel.width=Math.min(dp(compactControls?176:216),sameRow?wing:room-mode.width-control.width-dp(20));
+        int panelWidth=floating?(canSwap?344:282):(compactControls?176:216);
+        panel.width=Math.min(dp(panelWidth),room-mode.width-controlWidth-dp(20));
         panel.setMarginStart(side);
         panel.bottomMargin=toolsY;
         bottom.setLayoutParams(panel);
         if(rotated)bars(!floating,false);
     }
+    private void layoutCallBar(LinearLayout callBar,int room,int side,int edge,int topLimit,int dock){
+        // Keep all three actions reachable even on short landscape windows.
+        int available=root.getHeight()-topLimit-edge-dp(54);
+        boolean stack=floating && available>=dp(152);
+        callBar.setOrientation(stack?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+        for(int i=0;i<callBar.getChildCount();i++){
+            var item=new LinearLayout.LayoutParams(stack?MATCH:0,stack?0:MATCH,1);
+            if(stack && i>0)item.topMargin=dp(4);
+            callBar.getChildAt(i).setLayoutParams(item);
+        }
+        int w=Math.min(room,dp(stack?76:258)), h=dp(stack?152:48);
+        var params=new FrameLayout.LayoutParams(w,h,floating?Gravity.TOP|dock:Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        if(floating){
+            if(voiceOnLeft)params.leftMargin=side;else params.rightMargin=side;
+            params.topMargin=Math.max(0,topLimit+(available-h)/2);
+        }else params.bottomMargin=edge;
+        callBar.setLayoutParams(params);
+    }
     @Override public void onConfigurationChanged(android.content.res.Configuration c){
+        if(live && floating!=(c.orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE))
+            rotationUntil=Link.now()+1000;
         super.onConfigurationChanged(c);
-        if(live) {cancelPointer();release();root.post(()->{if(live)layoutVideo();});}
+        if(live) {cancelPointer();if(!duplexActive())release();root.post(()->{if(live)layoutVideo();});}
     }
     void setView(double cx,double cy,double scale) {
         spaceSwipe.cancel();
@@ -1084,7 +1460,7 @@ public final class MainActivity extends Activity {
         else ui.postDelayed(finalView,115);
     }
     private void handleSpaceSwipe(MotionEvent e) {
-        if(controlling || heldPress!=0 || z!=1 || surface==null || link==null
+        if(controlling || voiceBlocksInput() || z!=1 || surface==null || link==null
                 || !foreground || !hasWindowFocus() || e.getPointerCount()!=1) {
             spaceSwipe.cancel();
             return;
@@ -1095,7 +1471,8 @@ public final class MainActivity extends Activity {
                 spaceSwipe.cancel();
                 if(px>=surface.getLeft() && px<surface.getRight() &&
                         py>=surface.getTop() && py<surface.getBottom())
-                    spaceSwipe.start(px,py,e.getEventTime(),surface.getWidth(),getResources().getDisplayMetrics().density);
+                    spaceSwipe.start(px,py,e.getEventTime(),Math.min(root.getWidth(),surface.getWidth()),
+                        getResources().getDisplayMetrics().density);
             }
             case MotionEvent.ACTION_MOVE -> spaceSwipe.move(py);
             case MotionEvent.ACTION_UP -> {
@@ -1145,14 +1522,45 @@ public final class MainActivity extends Activity {
         root.setOnTouchListener((v,e)->{
             if(!live || generation!=screenId)return false;
             handleSpaceSwipe(e);
-            if(controlling && pointer!=null)pointer.touch(e);
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                desktopText.close();
+                cropGesture=false;
+            }
+            if(!controlling && !cropGesture && action==MotionEvent.ACTION_POINTER_DOWN && floating && fillDesktop){
+                // Fill uses the same pinch threshold at every aspect ratio, even when nothing is cropped.
+                cropGesture=true;
+                MotionEvent cancel=MotionEvent.obtain(e);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                zoom.onTouchEvent(cancel);
+                g.onTouchEvent(cancel);
+                cancel.recycle();
+            }
+            if((controlling || cropGesture) && pointer!=null)pointer.touch(e);
             else {zoom.onTouchEvent(e);g.onTouchEvent(e);}
             return true;
         });
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
-        if(!focus){cancelPointer();release();}else if(live)immersive(true);
+        if(!focus){
+            if(!desktopText.open())desktopText.close();
+            cancelPointer();
+            // Android can drop focus during rotation. Cut the microphone immediately,
+            // preserving a short lease only for the same foreground desktop.
+            if(duplexActive() && foreground && link!=null && Link.now()<rotationUntil){
+                duplexFocusPaused=true;
+                link.setDuplexMuted(true);
+                ui.postDelayed(focusTimeout,1000);
+            }else release();
+        }else if(live){
+            immersive(true);
+            if(duplexFocusPaused && foreground && duplexActive() && link!=null){
+                ui.removeCallbacks(focusTimeout);
+                duplexFocusPaused=false;
+                link.setDuplexMuted(duplexMuted);
+            }
+        }
     }
     @Override protected void onPause(){
         if(pilot!=null)pilot.pauseVoice();
@@ -1169,6 +1577,7 @@ public final class MainActivity extends Activity {
         } else if(wantsConnection && !live && !connecting) scheduleRetry();
     }
     @Override protected void onStop(){
+        closeCodex();
         if(pilot!=null)pilot.dismiss();
         foreground=false;loginReturn.background();verifiedOrigin=verifiedPeer=null;ui.removeCallbacks(retry);
         if(desktop!=null){cancelRetry();endLogin();}
@@ -1177,6 +1586,15 @@ public final class MainActivity extends Activity {
         else if(connecting)showHome(tr("已暂停连接"));
         super.onStop();
     }
-    @Override protected void onDestroy(){if(pilot!=null)pilot.dismiss();removePointer();endLogin();screenId++;disconnect(tr("已断开"));super.onDestroy();}
-    @Override public void onBackPressed(){if(offline!=null)leavePlayer(tr("已返回首页"));else if(live)requestDisconnect();else if(connecting)cancelConnect();else super.onBackPressed();}
+    @Override protected void onDestroy(){closeCodex();if(pilot!=null)pilot.dismiss();removePointer();endLogin();screenId++;disconnect(tr("已断开"));super.onDestroy();}
+    @Override public void onBackPressed(){
+        if(controlling)exitControl();
+        else if(codex!=null){
+            if(codex.view.isShown())leaveCodexPanel();
+            else openCodex();
+        }else if(offline!=null)leavePlayer(tr("已返回首页"));
+        else if(live)requestDisconnect();
+        else if(connecting)cancelConnect();
+        else super.onBackPressed();
+    }
 }

@@ -40,7 +40,9 @@ struct Dashboard:View {
         case .stopped:return tr("未启动")
         case .starting:return tr("正在启动")
         case .waiting:return model.locked ? tr("Mac 已锁定"):tr("等待手机连接")
-        case .connected:return model.speaking ? tr("正在接收语音") : model.controlConnected ? tr("工具已连接") :model.streaming ? tr("正在共享屏幕"):tr("正在连接")
+        case .connected:
+            if model.duplexActive { return tr("正在转发 Codex 声音") }
+            return model.speaking ? tr("正在接收语音") : model.controlConnected ? tr("工具已连接") :model.streaming ? tr("正在共享屏幕"):tr("正在连接")
         case .stopping:return tr("正在停止")
         }
     }
@@ -230,6 +232,14 @@ struct Dashboard:View {
             } else {
                 Label(tr("当前输入为 Skydive Mobile Mic"),systemImage:"mic.fill").foregroundStyle(mint)
             }
+            if #available(macOS 14.2, *) {
+                Toggle(tr("允许已配对手机使用双向语音（Codex）"),isOn:$model.allowDuplex)
+                    .disabled(!model.hasMic && !model.allowDuplex)
+                Text(tr("手机开启后，Codex 桌面端的所有声音（含提示音）转到手机，Mac 暂停播放。请在 Codex 窗口接通和挂断。退出 MacPilot 后授权失效。"))
+                    .font(.callout).foregroundStyle(secondary).fixedSize(horizontal:false,vertical:true)
+            } else {
+                Text(tr("双向语音需要 macOS 14.2 或更高版本。")).foregroundStyle(secondary)
+            }
         }
         if !model.toolsOnly {
             HStack {
@@ -378,7 +388,7 @@ struct Dashboard:View {
             Label(tr("语音开发"),systemImage:"folder.badge.gearshape")
                 .font(.callout.weight(.semibold)).foregroundStyle(.white)
             Text(tr("可逐个添加项目文件夹。所有已配对手机都可从列表中选择项目，让 Codex 修改其中的文件。"))
-            Text(tr("Codex 以「MacPilot · 文件夹名」保存项目会话。MacPilot 在这台 Mac 上保存近期对话文字，供发起通话的同一部已配对手机查看，不保存录音。"))
+            Text(tr("正常挂断项目通话后，MacPilot 会在 Codex 中另存文字记录。本机保留近期文字，不保存录音。用同一手机重拨同一项目时，MacPilot 会把最近最多 12 条消息发给 Codex，方便接着聊。"))
             Text(tr("意外断线后，正在执行的任务最多保留 60 秒，等待手机重连。挂断、撤销写入、关闭语音或锁定 Mac 会立即请求结束任务。"))
             ForEach(model.codexProjects,id:\.self) { path in
                 HStack(spacing:8) {
@@ -423,6 +433,12 @@ struct Dashboard:View {
         Toggle(tr("主机启动时打开 Skydive"),isOn:$model.launchSky)
         Toggle(tr("允许已配对手机打开 Skydive 和发送语音快捷键"),isOn:$model.allowActions)
         Toggle(tr("允许已配对手机操控鼠标（需要辅助功能）"),isOn:$model.allowClicks)
+        Toggle(tr("允许已配对手机向 Codex 输入文字"),isOn:$model.allowDesktopText)
+            .disabled(!model.allowClicks)
+        if model.allowDesktopText {
+            Text(tr("仅在远程桌面中填入单行文字，需在 Codex 手动发送。语音期间暂停，退出 MacPilot 后关闭。"))
+                .font(.caption).foregroundStyle(secondary).fixedSize(horizontal:false,vertical:true)
+        }
         Toggle(tr("允许已配对手机切换桌面和全屏应用"),isOn:$model.allowSpaces)
         if model.allowSpaces {
             Text(tr("在手机全景画面上单指左右滑动。需要辅助功能和 Mac 默认的 Control + 左右方向键。"))

@@ -32,8 +32,17 @@ local.properties
 /probes/chart.html
 
 # Local pairing, voice history, device traces and upgrade backups
-devices.sqlite3
-devices.sqlite3-*
+*.sqlite3
+*.sqlite3-*
+*.sqlite
+*.sqlite-*
+.codex/
+macpilot-private-identifiers*
+*.jsonl
+*.jsonl.*
+*.ndjson
+*.ndjson.*
+MacPilotTranscript-*/
 UpgradeBackups/
 *.app/
 *.xcarchive/

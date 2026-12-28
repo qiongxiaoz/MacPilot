@@ -21,12 +21,16 @@ import fileshare
 import codex_voice
 import qrcode
 
+from duplex_audio import DuplexAudio
+from desktop_text import DesktopText
 from media import BH, MIC, CAPTURE, VIEW_TIMEOUT, Screen, Voice, output_device
 
 
 class Session:
     def __init__(self, screen, voice):
         self.video, self.voice = screen, voice
+        self.duplex = None
+        self.desktop_text = None
         self.finished = asyncio.Event()
         self.last_crop = 0.
         self.pilot = None
@@ -52,6 +56,18 @@ class Session:
         self.last_pong_beacon = 0
         self.timed_out = False
 
+    @property
+    def duplex_active(self):
+        return bool(self.duplex and self.duplex.ready and self.duplex.live())
+
+    @property
+    def voice_blocks_input(self):
+        return bool(self.voice.id and not self.duplex_active)
+
+    def invalidate_text(self):
+        if self.desktop_text:
+            self.desktop_text.invalidate()
+
     def cancel_drag(self):
         # Release at the last accepted position, never at unverified coordinates.
         point, self.drag_point = self.drag_point, None
@@ -67,6 +83,8 @@ class Session:
         self.expire_drag(now)
         legacy = message["type"] == "click"
         action = "click" if legacy else message.get("action")
+        # Even a rejected second tap must not probe the previous target.
+        self.invalidate_text()
         if action == "cancel":
             self.cancel_drag()
             return
@@ -74,7 +92,7 @@ class Session:
             return
         x, y = message.get("x"), message.get("y")
         if (not (self.click if legacy else self.pointer) or not self.video.frames or not self.acked
-                or self.voice.id or now - self.last_crop < .30
+                or self.voice_blocks_input or now - self.last_crop < .30
                 or not self.voice.fresh(beacon) or beacon < self.last_pointer_beacon
                 or not all(type(n) in (int, float) and 0 <= n <= 1 for n in (x, y))):
             if action == "up":
@@ -92,6 +110,8 @@ class Session:
                 return
             self.last_motion = now
         self.last_pointer_beacon = beacon
+        if action == "click" and self.desktop_text:
+            self.desktop_text.click_until = now + .8
         cx, cy, zoom = self.video.rect
         point = (cx + (x - .5)/zoom, cy + (y - .5)/zoom)
         if action in ("down", "drag"):
@@ -105,9 +125,12 @@ class Session:
             self.pointer(action, *point)
 
     def end(self):
-        self.cancel_drag()
-        self.voice.mute()
         self.finished.set()
+        self.invalidate_text()
+        self.cancel_drag()
+        if self.duplex:
+            self.duplex.stop()
+        self.voice.mute()
 
     def receive(self, raw):
         if not isinstance(raw,str) or len(raw)>128*1024 or self.finished.is_set():
@@ -122,7 +145,8 @@ class Session:
         if not isinstance(m,dict):
             return
         kind, press, beacon = m.get("type"),m.get("press"),m.get("beacon")
-        if len(raw)>256 and (kind!="pilot" or m.get("action")!="writeClip"):
+        if (len(raw)>256 and (kind!="pilot" or m.get("action")!="writeClip")
+                and not (kind=="desktopText" and len(raw)<=4096)):
             return
         if self.video is None and kind not in ("pilot", "close", "pong"):
             return
@@ -135,15 +159,30 @@ class Session:
             self.pong = time.monotonic()
             self.voice.keep(press,beacon)
         elif kind == "down":
-            accepted = self.voice.begin(press,beacon)
+            requested = m.get("duplex", False)
+            if type(requested) is not bool:
+                return
+            allowed = not requested or (self.duplex and not self.duplex.task and self.duplex.available())
+            accepted = allowed and self.voice.begin(press,beacon)
             if accepted:
+                self.invalidate_text()
                 self.cancel_drag()
+                if requested:
+                    self.duplex.start()
+            elif requested and type(press) is int and 0 < press <= 0xffffffff:
+                self.send(type="duplex", press=press, state="unavailable")
             self.send(type="gate",press=self.voice.id if accepted else 0,denied=0 if accepted else press)
         elif kind == "up" and press == self.voice.id:
-            self.voice.mute()
-            self.send(type="gate",press=0)
+            if self.duplex and self.duplex.press:
+                self.duplex.stop()
+            else:
+                self.voice.mute()
+                self.send(type="gate",press=0)
         elif kind == "pilot" and self.pilot:
+            self.invalidate_text()
             self.pilot(self, m)
+        elif kind == "desktopText" and self.desktop_text:
+            self.desktop_text.request(m)
         elif kind == "skydive" and self.skydive and self.video.frames:
             action = m.get("action")
             if action not in ("open", "listen", "end", "shortcut"):
@@ -153,20 +192,23 @@ class Session:
                 self.send(type="skydive", action=action, ok=False, message="请求已过期或过于频繁，请稍后再试。")
                 return
             self.last_action, self.last_action_beacon = now, beacon
+            self.invalidate_text()
             self.skydive(self,action)
         elif kind == "space" and self.space:
             direction = m.get("direction")
             now = time.monotonic()
             if (direction not in ("left", "right") or not self.video.frames or not self.acked
-                    or self.voice.id or self.drag_point is not None or self.video.rect[2] != 1
+                    or self.voice_blocks_input or self.drag_point is not None or self.video.rect[2] != 1
                     or now - self.last_crop < .30 or now - self.last_space < .50
                     or not self.voice.fresh(beacon) or beacon <= self.last_space_beacon):
                 return
             self.last_space, self.last_space_beacon = now, beacon
+            self.invalidate_text()
             self.space(self, direction)
         elif kind in ("click", "pointer"):
             self.handle_pointer(m, beacon)
         elif kind == "view" and time.monotonic()-self.last_crop >= .08:
+            self.invalidate_text()
             self.cancel_drag()
             self.video.crop(m.get("x"),m.get("y"),m.get("zoom"))
             self.last_crop = time.monotonic()
@@ -185,8 +227,12 @@ class Session:
                     break
                 self.expire_drag(now)
                 b = self.voice.tick()
+                if self.duplex and self.duplex.press and not self.duplex.live():
+                    self.duplex.stop()
                 self.send(type="tick",beacon=b,mode=("blackhole" if self.voice.mode=="mobile" else self.voice.mode),press=self.voice.id,
                           peak=self.voice.peak,count=self.voice.packets,
+                          duplex=bool(self.duplex and self.duplex.available()),
+                          desktopText=bool(self.desktop_text and self.desktop_text.tick()),
                           skydive=bool(self.skydive), mic=self.voice.mode, clicks=bool(self.click),
                           pointer=bool(self.pointer), spaces=bool(self.space))
                 self.voice.peak = 0
@@ -198,6 +244,8 @@ class Session:
 
     async def close(self):
         self.end()
+        if self.duplex and self.duplex.task:
+            await asyncio.gather(self.duplex.task, return_exceptions=True)
         self.voice.close()
         if self.video is not None:
             await self.video.close()
@@ -211,6 +259,7 @@ class SocketSession(Session):
         self.ws = ws
         self.outbox = asyncio.Queue(maxsize=16)
         self.sequence = self.acked = 0
+        self.last_ack = 0.
         self.keysince = 0.0
 
     def send(self, **payload):
@@ -225,7 +274,11 @@ class SocketSession(Session):
 
     async def send_loop(self):
         while not self.finished.is_set():
-            await self.ws.send_str(await self.outbox.get())
+            payload = await self.outbox.get()
+            try:
+                await self.ws.send_str(payload)
+            finally:
+                self.outbox.task_done()
 
     async def frames(self):
         recovery = False
@@ -253,13 +306,14 @@ class SocketSession(Session):
             if self.finished.is_set() or (self.lock_check and self.lock_check()):
                 break
             if msg.type == web.WSMsgType.BINARY:
-                if self.video is not None:
+                if self.video is not None and (not self.duplex or not self.duplex.press or self.duplex_active):
                     self.voice.feed(msg.data)
             elif msg.type == web.WSMsgType.TEXT:
                 if msg.data.startswith("ack:") and msg.data[4:].isascii() and msg.data[4:].isdigit():
                     seq = int(msg.data[4:])
                     if self.acked < seq <= self.sequence:
                         self.acked = seq
+                        self.last_ack = time.monotonic()
                 else:
                     self.receive(msg.data)
             else:
@@ -328,6 +382,8 @@ class Host:
         self.problem = None
         self.codex_enabled = False
         self.codex_device = None
+        self.codex_links = 0
+        self.duplex_enabled = False
         self.codex_projects = {}
         self.codex_call = None
         self.files_enabled = False
@@ -336,6 +392,7 @@ class Host:
         self.action_handler = None
         self.click_handler = None
         self.pointer_handler = None
+        self.text_handler = None
         self.space_handler = None
         self.done=asyncio.Event()
         self.check_lock(force=True)
@@ -440,8 +497,18 @@ class Host:
             return ws
         pub,method=proof
         if request.path in ("/codex-voice", "/codex-project", "/codex-history"):
-            return await codex_voice.serve(self, ws, pub, method, development=request.path != "/codex-voice",
-                                           history_only=request.path == "/codex-history")
+            if self.session and self.session.duplex and self.session.duplex.task:
+                await ws.close(code=1013)
+                return ws
+            # Reserve before serve can await a previous call's finalization.
+            if self.session:
+                self.session.invalidate_text()
+            self.codex_links += 1
+            try:
+                return await codex_voice.serve(self, ws, pub, method, development=request.path != "/codex-voice",
+                                               history_only=request.path == "/codex-history")
+            finally:
+                self.codex_links -= 1
         if request.path == "/files":
             return await fileshare.serve(self, ws, pub, method)
         if request.path=="/desktop-status":
@@ -472,6 +539,8 @@ class Host:
             session.tailnet_ip=self.tailnet_ip
             session.pilot=self.pilot_handler
             if not tools:
+                session.duplex=DuplexAudio(self, session, pub)
+                session.desktop_text=DesktopText(self, session, pub)
                 session.skydive=self.action_handler
                 session.click=self.click_handler
                 session.pointer=self.pointer_handler

@@ -3,15 +3,70 @@ package io.github.kisara115522.diverelay;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Exercise relative touch gestures without an Android device or network. */
+/** Exercise direct and relative touch gestures without a device or network. */
 public final class TrackpadTest {
-    public static void main(String[] args) {
+    private static void directTouch(){
         List<String> sent=new ArrayList<>();
         Trackpad pad=new Trackpad(6,2,450,(type,x,y)->{
             assert x>=0 && x<=1 && y>=0 && y<=1;
             sent.add(type);
             return true;
         });
+        assert pad.direct();
+        pad.start(160,375,801,501,0);
+        pad.end(161,376,50);
+        assert sent.equals(List.of("click"));
+        assert pad.x()==.2 && pad.y()==.75; // Use the original contact despite release jitter.
+        pad.start(800.9,500.5,801,501,80);
+        pad.end(800.9,500.5,100);
+        assert pad.x()==1 && pad.y()==1;
+        assert sent.equals(List.of("click","click"));
+
+        sent.clear();
+        // Starts on a letterbox, releases beyond it, slides and pinches never click.
+        pad.start(-1,100,801,501,200);
+        pad.end(1,100,220);
+        pad.start(800,499,801,501,230);
+        pad.end(800,501,260);
+        pad.start(100,100,801,501,300);
+        pad.move(140,100,320);pad.end(100,100,340);
+        pad.start(100,100,801,501,400);
+        pad.cancel();pad.end(100,100,410);
+        pad.pulse(950);
+        assert sent.isEmpty() && pad.nextDelay(950)==-1;
+
+        pad.start(200,50,801,501,1000);
+        pad.pulse(1450);
+        assert pad.dragging() && pad.x()==.25 && pad.y()==.1;
+        pad.move(680,450,1500);
+        assert pad.x()==.85 && pad.y()==.9;
+        pad.end(810,-5,1505);
+        assert pad.x()==1 && pad.y()==0;
+        assert sent.equals(List.of("down","drag","up"));
+        assert pad.nextDelay(1600)==-1;
+
+        sent.clear();
+        pad.start(0,0,801,501,2000);
+        pad.pulse(2450);
+        pad.setDirect(false);
+        pad.end(0,0,2500);
+        assert sent.equals(List.of("down","cancel"));
+        assert !pad.direct() && !pad.dragging();
+        pad.start(300,300,801,501,2550);
+        pad.setDirect(true);
+        pad.end(300,300,2600);
+        assert sent.equals(List.of("down","cancel"));
+    }
+
+    public static void main(String[] args) {
+        directTouch();
+        List<String> sent=new ArrayList<>();
+        Trackpad pad=new Trackpad(6,2,450,(type,x,y)->{
+            assert x>=0 && x<=1 && y>=0 && y<=1;
+            sent.add(type);
+            return true;
+        });
+        pad.setDirect(false);
         pad.start(790,47,800,500,0);
         pad.end(791,45,100);
         assert sent.equals(List.of("click"));
@@ -68,6 +123,7 @@ public final class TrackpadTest {
         // A denied press cannot turn into a click or resume dragging.
         sent.clear();
         Trackpad offline=new Trackpad(6,2,450,(type,x,y)->{sent.add(type);return false;});
+        offline.setDirect(false);
         offline.start(10,10,100,100,0);
         offline.pulse(450);
         offline.move(40,40,490);
@@ -89,6 +145,6 @@ public final class TrackpadTest {
         for(int i=0;i<1000;i++)pad.move(110+i,100,6000+i);
         assert sent.size()<=60 && !sent.contains("down") && !sent.contains("click");
         pad.cancel();
-        System.out.println("PASS relative motion, click target, edges, hold and drag, release, cancellation, denied input and throttling");
+        System.out.println("PASS direct and relative motion, click target, edges, hold and drag, release, cancellation, denied input and throttling");
     }
 }

@@ -158,6 +158,36 @@ class VoiceHistoryTest(TestCase):
         self.assertEqual(len(messages[-1]["text"]), 4000)
         self.assertEqual(self.devices.db.execute("SELECT count(*) FROM voice_messages").fetchone()[0], 60)
 
+    def test_call_context_is_recent_bounded_and_does_not_change_display_history(self):
+        for n in range(17):
+            self.done(f"item {n}", "assistant" if n % 2 else "user")
+        self.assertEqual(self.open().initial_items(), self.history.messages()[-12:])
+        self.done("灯" * 4000)
+        self.done("🟢" * 2000, "assistant")
+        items = self.open().initial_items()
+        self.assertEqual([i["role"] for i in items], ["user", "assistant"])
+        self.assertTrue(items[0]["text"].startswith("灯"))
+        self.assertTrue(items[1]["text"].startswith("🟢"))
+        self.assertNotIn("�", str(items))
+        self.assertLessEqual(sum(len(i["text"].encode()) for i in items), 6144)
+        self.assertEqual(self.history.messages()[-2]["text"], "灯" * 4000)
+
+    def test_call_context_uses_only_this_pairing_and_public_roles(self):
+        self.done("蓝风铃")
+        other = b"other-phone"
+        self.devices.remember(other)
+        separate = self.open(pub=other)
+        separate.bind("other-thread")
+        self.assertEqual(separate.initial_items(), [])
+        with self.devices.db as db:
+            for role, text in (("developer", "private"), ("assistant", "<think>internal</think>")):
+                db.execute("INSERT INTO voice_messages(project, role, text) VALUES(?,?,?)",
+                           (self.history.key, role, text))
+        self.history.bind("new-thread-for-same-project")
+        self.assertEqual(self.history.initial_items(), [dict(role="user", text="蓝风铃")])
+        self.devices.revoke(self.devices.fingerprint(self.pub))
+        self.assertEqual(self.history.initial_items(), [])
+
     def test_exact_project_only(self):
         def entry(identity, path):
             return {"id": identity, "roots": [{"path": str(path)}]}

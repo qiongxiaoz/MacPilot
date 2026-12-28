@@ -15,7 +15,7 @@ final class LocalCommands {
     private static final Pattern SPACES = Pattern.compile("\\s+");
     private static final Pattern HAN_GAP = Pattern.compile("(?<=\\p{script=Han})\\s+(?=\\p{script=Han})");
     private static final Pattern RUNNING = Pattern.compile("(?:正在)?运行(?:中|中?的?(?:应用程序|应用|程序|软件|列表))");
-    private static final Pattern OPEN = Pattern.compile("^(?:打开|启动|切换到|切到|切换|进入)(.+)$");
+    private static final Pattern OPEN = Pattern.compile("^(打开|启动|切换到|切到|切换|进入)(.+)$");
     private static final Pattern SHORTCUT = Pattern.compile("^(?:运行|执行|启动) *快捷指令[ :]*(.+)$");
     private static final Pattern VOLUME = Pattern.compile(
             "^(?:把|将)?(?:系统|电脑|mac)?(?:音量|声音)(?:调到|调整到|调至|调整为|设为|设置为|设置成|调为|调成)?"
@@ -31,7 +31,16 @@ final class LocalCommands {
     // Vosk separates Chinese words. Keep typed shortcut names and Latin word boundaries intact.
     static String fromSpeech(String transcript) {
         if (transcript == null || transcript.length() > MAX_LENGTH) return "";
-        return HAN_GAP.matcher(transcript.trim()).replaceAll("");
+        String text = HAN_GAP.matcher(transcript.trim()).replaceAll("");
+        // The Mandarin model can merge the verb with the start of "Codex".
+        // Match that transcript only as a whole utterance, never as a suffix.
+        if (text.equals("开口的")) return "打开 Codex";
+        // Otherwise require an open verb and an exact spoken app target.
+        Matcher open = OPEN.matcher(POLITE.matcher(text).replaceFirst(""));
+        if (open.matches() && (open.group(2).equals("口袋是") || open.group(2).equals("考证"))) {
+            return open.group(1) + " Codex";
+        }
+        return text;
     }
 
     static String parse(String phrase, List<String> appNames) {
@@ -66,7 +75,7 @@ final class LocalCommands {
         }
         Matcher open = OPEN.matcher(key);
         if (!open.matches() || appNames == null) return "";
-        return app(open.group(1), appNames);
+        return app(open.group(2), appNames);
     }
 
     private static String compact(String value) {
@@ -87,6 +96,10 @@ final class LocalCommands {
             if (!result.isEmpty()) return "";
             result = "open:" + name;
         }
+        // Prefer the requested app. Some Mac installations list Codex as
+        // ChatGPT. Never map ChatGPT back to Codex or guess between duplicates.
+        if (result.isEmpty() && requested.equals("代码工具")) return app("codex", names);
+        if (result.isEmpty() && requested.equals("codex")) return app("chatgpt", names);
         return result;
     }
 

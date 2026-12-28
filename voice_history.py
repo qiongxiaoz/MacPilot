@@ -1,4 +1,5 @@
 """Bounded project-call history in MacPilot's private pairing database."""
+from collections import deque
 import hashlib
 import json
 from pathlib import Path
@@ -7,7 +8,11 @@ import re
 
 LIMIT = 60
 MAX_TEXT = 4000
+# A smaller window for realtime V3 than the transcript shown on the phone.
+INITIAL_MESSAGES = 12
+INITIAL_BYTES = 6144
 _INTERNAL = re.compile(
+    r"^\s*The user just ended their realtime session\. Here is the remaining handoff/transcript tail\.|"
     r"</?\s*(?:realtime_delegation|transcript_delta|tool_call|tool_result|think|thinking|"
     r"analysis|reasoning|system-reminder|developer_instructions)\b|<\|(?:analysis|channel|tool)\|>",
     re.I)
@@ -47,6 +52,9 @@ class History:
     def __init__(self, db, project, pub):
         self.db = db
         self.pending = None
+        # A reconnect reuses this object. A redial gets a fresh one, even when
+        # the voice thread and the stored context are unchanged.
+        self.call_messages = deque(maxlen=LIMIT)
         # Keep identifiers out of the added tables. The existing pairing row
         # owns all its projects; a fresh enrollment must never revive old calls.
         scope = hashlib.sha256(pub + json.dumps(
@@ -86,6 +94,24 @@ class History:
                                   ORDER BY id DESC LIMIT ?""", (self.key, LIMIT)).fetchall()
         return [dict(role=role, text=text) for role, text in reversed(rows)]
 
+    def initial_items(self):
+        """Recent public conversation for this phone and project, oldest first."""
+        items = []
+        remaining = INITIAL_BYTES
+        for message in reversed(self.messages()[-INITIAL_MESSAGES:]):
+            role, text = message["role"], message["text"]
+            if role not in ("user", "assistant") or not isinstance(text, str) or _INTERNAL.search(text):
+                continue
+            # Leave room for the preceding question even after a long answer.
+            part = text.encode()[:INITIAL_BYTES // 2].decode(errors="ignore").strip()
+            size = len(part.encode())
+            if size > remaining:
+                break
+            if part:
+                items.append(dict(role=role, text=part))
+                remaining -= size
+        return items[::-1]
+
     def _save(self, role, text, turn=None):
         if role not in ("user", "assistant") or not isinstance(text, str) or _INTERNAL.search(text):
             return None
@@ -97,7 +123,7 @@ class History:
         # notification. A final agent item may be replayed at turn completion.
         last = self.db.execute("""SELECT role,text FROM voice_messages WHERE project=?
                                   ORDER BY id DESC LIMIT 1""", (self.key,)).fetchone()
-        if last == (role, text):
+        if self.call_messages and last == (role, text):
             return None
         token = hashlib.sha256(json.dumps([thread, turn]).encode()).digest() if turn else None
         with self.db:
@@ -109,6 +135,7 @@ class History:
             self.db.execute("""DELETE FROM voice_messages WHERE project=? AND id NOT IN
                 (SELECT id FROM voice_messages WHERE project=? ORDER BY id DESC LIMIT ?)""",
                 (self.key, self.key, LIMIT))
+        self.call_messages.append((role, text))
         return dict(role=role, text=text)
 
     def flush(self):

@@ -1,6 +1,6 @@
 package io.github.kisara115522.diverelay;
 
-/** A single relative finger stroke. All times are in monotonic uptime milliseconds. */
+/** A single direct or relative stroke in visible video pixels. Times use monotonic uptime. */
 final class Trackpad {
     interface Sink {boolean send(String action,double x,double y);}
     private final Sink output;
@@ -9,7 +9,7 @@ final class Trackpad {
     private double width,height,lastX,lastY;
     private double x=.5,y=.5;
     private long started,lastSample,lastMove=-1000;
-    private boolean touching,moving,dragging,pending;
+    private boolean direct=true,touching,moving,dragging,pending;
 
     Trackpad(double slop,double density,long holdDelay,Sink output) {
         this.slop=slop;
@@ -21,11 +21,29 @@ final class Trackpad {
     double x(){return x;}
     double y(){return y;}
     boolean dragging(){return dragging;}
+    boolean direct(){return direct;}
+    void setDirect(boolean enabled) {
+        if(direct==enabled)return;
+        cancel();
+        direct=enabled;
+    }
+
+    private boolean inside(double px,double py){
+        return px>=0 && py>=0 && px<width && py<height;
+    }
+    private void place(double px,double py){
+        x=Math.max(0,Math.min(1,px/Math.max(1,width-1)));
+        y=Math.max(0,Math.min(1,py/Math.max(1,height-1)));
+    }
 
     void start(double px,double py,double w,double h,long now) {
         cancel();
         if(w<=0 || h<=0)return;
         width=w;height=h;
+        if(direct){
+            if(!inside(px,py))return;
+            place(px,py);
+        }
         lastX=px;lastY=py;
         started=lastSample=now;
         touching=true;
@@ -35,12 +53,20 @@ final class Trackpad {
         if(!touching)return;
         double dx=px-lastX,dy=py-lastY;
         double distance=Math.hypot(dx,dy);
+        if(direct && !dragging) {
+            // A swipe or the first half of a pinch must not move or click the Mac cursor.
+            if(!inside(px,py) || distance>slop)cancel();
+            return;
+        }
         if(distance==0 || (!moving && !dragging && distance<=slop))return;
-        // Slow strokes give pixel control. A fast stroke can cross a wide desktop.
-        double speed=distance/(density*Math.max(8,now-lastSample));
-        double gain=.65+Math.min(1.85,speed*1.3);
-        x=Math.max(0,Math.min(1,x+dx*gain/width));
-        y=Math.max(0,Math.min(1,y+dy*gain/height));
+        if(direct)place(px,py);
+        else {
+            // Slow strokes give pixel control. A fast stroke can cross a wide desktop.
+            double speed=distance/(density*Math.max(8,now-lastSample));
+            double gain=.65+Math.min(1.85,speed*1.3);
+            x=Math.max(0,Math.min(1,x+dx*gain/width));
+            y=Math.max(0,Math.min(1,y+dy*gain/height));
+        }
         lastSample=now;lastX=px;lastY=py;
         moving=pending=true;
         pulse(now);

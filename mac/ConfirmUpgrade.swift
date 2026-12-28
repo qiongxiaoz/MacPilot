@@ -3,17 +3,25 @@ import LocalAuthentication
 
 // This process can consent to one displayed plan. It has no installation capability.
 @main struct ConfirmUpgrade {
-    @MainActor static func main() async {
+    @MainActor static func main() {
         guard CommandLine.arguments.count == 2 else { exit(1) }
         let summary = CommandLine.arguments[1]
         guard !summary.isEmpty, summary.utf8.count <= 400,
               summary.split(separator:"\n").count <= 2,
               summary.replacingOccurrences(of:"\n",with:"").range(of:#"\p{C}"#,options:.regularExpression) == nil
         else { exit(1) }
-        let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        app.activate()
+        // An async command-line main can leave the AppKit event loop as soon
+        // as the alert closes, just when macOS starts its authentication UI.
+        Task { @MainActor in await request(summary) }
+        app.run()
+        exit(1)
+    }
+
+    @MainActor private static func request(_ summary: String) async {
+        let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        NSApp.activate()
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = chinese ? "允许这一次 MacPilot 本地升级？" : "Allow this MacPilot upgrade once?"
@@ -26,9 +34,19 @@ import LocalAuthentication
         guard alert.runModal() == .alertSecondButtonReturn else { exit(1) }
         // A paired mouse or a spoken instruction alone must not approve an update.
         let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error:nil) else { exit(2) }
         let reason = chinese ? "确认本次 MacPilot 本地升级" : "Confirm this local MacPilot upgrade"
-        let accepted = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason:reason)
-        guard accepted == true else { exit(1) }
+        NSApp.activate()
+        do {
+            guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason:reason)
+            else { exit(4) }
+        } catch let failure as LAError {
+            switch failure.code {
+            case .userCancel: exit(1)
+            case .appCancel, .systemCancel, .notInteractive: exit(3)
+            default: exit(4)
+            }
+        } catch { exit(4) }
         FileHandle.standardOutput.write(Data("approved\n".utf8))
         exit(0)
     }

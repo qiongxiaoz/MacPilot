@@ -15,8 +15,11 @@ public final class LoginInstrument extends Instrumentation {
     private LoginCanvas canvas;
     private MainActivity app;
     private boolean playback,player,previews,pilot,loopback,asr,fixtures,mic;
-    private boolean voiceProject;
+    private boolean voiceProject,desktopVoice,duplex,desktopText;
     @Override public void onCreate(Bundle b){super.onCreate(b);
+        desktopVoice=b!=null && "true".equals(b.getString("desktopVoice"));
+        duplex=b!=null && "true".equals(b.getString("duplex"));
+        desktopText=b!=null && "true".equals(b.getString("desktopText"));
         voiceProject=b!=null && "true".equals(b.getString("voiceProject"));
         playback=b!=null && "true".equals(b.getString("playback"));
         mic=b!=null && "true".equals(b.getString("mic"));
@@ -172,6 +175,298 @@ public final class LoginInstrument extends Instrumentation {
             bmp.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output);
         }finally{bmp.recycle();}
     }
+    private void startInPortrait() throws Exception {
+        // The system may already have rotated when the player unlocked orientation.
+        waitForIdleSync();
+        runOnMainSync(()->{
+            if(app.wide()){
+                app.bars(true,false);
+                app.rotate.performClick();
+            }
+        });
+        awaitUi(()->!app.wide() && !app.floating && app.talk.isShown() && !app.fill.isShown(),"portrait setup");
+    }
+    private boolean landscapeFit(android.view.View controls) {
+        int w=app.root.getWidth(), h=app.root.getHeight();
+        var video=app.surface;
+        return w>h && video.getWidth()<=w && video.getHeight()<=h &&
+            (video.getHeight()==h || video.getWidth()==w) &&
+            Math.abs(video.getTop()+video.getBottom()-h)<=1 &&
+            Math.abs(video.getLeft()+video.getRight()-w)<=1 &&
+            controls.isShown() && controls.getWidth()>=app.dp(44) && controls.getLeft()>w/2 &&
+            controls.getRight()<=w-app.dp(8) && controls.getTop()>0 && controls.getBottom()<h;
+    }
+    private void verifyFill(android.view.View controls,boolean inCall) throws Exception {
+        runOnMainSync(()->app.bars(true,false));
+        waitForIdleSync();
+        var fill=app.root.findViewWithTag("desktop:fill");
+        check(fill!=null && fill.isShown() && app.fit.isShown(),"missing landscape view options");
+        var original=app.surface;
+        var link=app.link;
+        runOnMainSync(()->fill.performClick());
+        awaitUi(()->fill.isSelected() && app.surface.getWidth()>=app.root.getWidth() &&
+            app.surface.getHeight()>=app.root.getHeight(),"desktop did not fill the screen");
+        check(app.surface==original && app.link==link && app.z==1,"fill changed the stream or remote zoom");
+        check(Math.abs(original.getLeft()+original.getRight()-app.root.getWidth())<=1 &&
+            Math.abs(original.getTop()+original.getBottom()-app.root.getHeight())<=1,"off-center crop");
+        waitForIdleSync();
+        check(controls.isShown() && controls.getBottom()<app.operate.getTop(),"floating controls cover toolbar");
+        takePreview(inCall?"callFill":"fill");
+        SpaceSwipeInstrument.twoFingers(this,app,1);
+        check(original.getLeft()==0 && original.getTop()==0 && app.z==1,"two fingers could not reveal menu");
+        var side=app.root.findViewWithTag("desktop:voiceSide");
+        check(side!=null && side.isShown() && app.bottom.getRight()<app.operate.getLeft(),"missing voice swap");
+        runOnMainSync(()->side.performClick());
+        awaitUi(()->controls.isShown() && controls.getLeft()>=app.dp(8) && controls.getRight()<app.root.getWidth()/2,
+            "voice controls did not move left");
+        check(original.getLeft()==0 && original.getTop()==0 && app.heldPress==0,"swap moved video or started microphone");
+        if(previews)Thread.sleep(200); // Let the new control position reach the display compositor.
+        takePreview(inCall?"callLeft":"micLeft");
+        if(!inCall)runOnMainSync(()->side.performClick());
+        SpaceSwipeInstrument.verifyFill(this,app,inCall?"right":"right,left,right");
+        runOnMainSync(()->app.operate.performClick());
+        awaitUi(()->app.controlling && !app.chrome,"could not enter pointer control");
+        if(inCall){
+            runOnMainSync(()->app.root.findViewWithTag("voice:expand").performLongClick());
+            awaitUi(()->controls.isShown() && controls.getLeft()>app.root.getWidth()/2 && app.controlling,
+                "could not move call while controlling");
+            var mute=app.root.findViewWithTag("voice:mute");
+            var hangup=app.root.findViewWithTag("voice:hangup");
+            if(hangup.getTop()>mute.getBottom()){
+                float px=controls.getLeft()+controls.getWidth()*.5f;
+                float py=controls.getTop()+(mute.getBottom()+hangup.getTop())*.5f;
+                SpaceSwipeInstrument.tapGap(this,app,px,py);
+                check(app.link==link && controls.isShown() &&
+                    ((android.widget.TextView)mute).getText().equals(Language.tr("恢复麦克风")),
+                    "gap tap changed the call");
+            }
+        }
+        SpaceSwipeInstrument.twoFingers(this,app,-1);
+        check(original.getBottom()==app.root.getHeight() && original.getRight()==app.root.getWidth()
+            && app.z==1 && app.controlling,"two fingers could not reveal lower edge in control");
+        SpaceSwipeInstrument.startDrag(this,app);
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        awaitUi(()->!app.controlling && app.chrome && app.live && app.link==link &&
+            controls.isShown() && fill.isSelected(),"back should only exit control");
+        SpaceSwipeInstrument.expectPointer("cancel");
+        runOnMainSync(()->fill.performClick());
+        awaitUi(()->Math.abs(original.getLeft()+original.getRight()-app.root.getWidth())<=1 &&
+            Math.abs(original.getTop()+original.getBottom()-app.root.getHeight())<=1,"fill did not recenter");
+        SpaceSwipeInstrument.twoFingers(this,app,0);
+        awaitUi(()->app.z>1.5,"pinch no longer zooms after panning");
+        runOnMainSync(()->app.bars(true,false));
+        runOnMainSync(()->app.fit.performClick());
+        awaitUi(()->app.z==1 && app.fit.isSelected() && !fill.isSelected() && landscapeFit(controls),"fit did not restore the desktop");
+    }
+    private int micPackets(String origin) throws Exception {
+        var request=new okhttp3.Request.Builder().url(origin+"/fixture").build();
+        try(var response=Link.HTTP.newCall(request).execute()){
+            return Integer.parseInt(response.header("X-Test-Uplink","-1"));
+        }
+    }
+    private void verifyDesktopText() throws Exception {
+        check("ranchu".equals(android.os.Build.HARDWARE),"disposable emulator only");
+        String origin="http://127.0.0.1:18861";
+        if(origin.equals(Pairing.saved(app)))runOnMainSync(()->Pairing.forget(app));
+        check(Pairing.saved(app).isEmpty(),"requires empty test pairing");
+        runOnMainSync(()->app.connect(origin+"/#"+"T".repeat(32)));
+        awaitUi(()->app.live && app.link.canType() && app.hasWindowFocus(),"text capability");
+        startInPortrait();
+        var link=app.link;
+        var surface=app.surface;
+        var mode=app.root.findViewWithTag("desktop:touchMode");
+        var keyboard=app.root.findViewWithTag("desktop:keyboard");
+        runOnMainSync(()->{app.bars(true,false);app.operate.performClick();});
+        awaitUi(()->app.controlling && mode.isShown() && keyboard.isShown(),"input tools");
+        Thread.sleep(400);
+        SpaceSwipeInstrument.tap(this,app,surface.getLeft()+surface.getWidth()*.64f,
+            surface.getTop()+surface.getHeight()*.48f);
+        SpaceSwipeInstrument.expectPointer("click");
+        awaitUi(()->app.desktopText.open() && app.desktopText.dialog.getWindow().getDecorView().hasWindowFocus(),
+            "field did not open keyboard");
+        runOnMainSync(()->{
+            var window=app.desktopText.dialog.getWindow();
+            check((window.getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0,"draft exposed");
+            var draft=(android.widget.EditText)window.getDecorView().findViewWithTag("desktop:draft");
+            var insert=window.getDecorView().findViewWithTag("desktop:insert");
+            check(draft.isFocused(),"draft not focused");
+            app.startVoice();
+            check(app.heldPress==0 && app.desktopText.open(),"voice opened during typing");
+            draft.setText("x".repeat(257));
+            insert.performClick();
+            check(draft.getError()!=null && insert.isEnabled(),"overlong draft");
+            draft.setText("你好 Mac 👋");
+            insert.performClick();
+        });
+        SpaceSwipeInstrument.expectPointer("insert");
+        awaitUi(()->!app.desktopText.open() && app.hasWindowFocus() && app.controlling,"draft not closed");
+        check(app.link==link && app.surface==surface && micPackets(origin)==0,"typing changed stream");
+        runOnMainSync(mode::performClick);
+        Thread.sleep(200);
+        SpaceSwipeInstrument.tap(this,app,app.root.getWidth()/2f,app.root.getHeight()/2f);
+        SpaceSwipeInstrument.expectPointer("click");
+        Thread.sleep(400);
+        check(!app.desktopText.open(),"trackpad triggered automatic keyboard");
+        runOnMainSync(keyboard::performClick);
+        awaitUi(()->app.desktopText.open(),"manual keyboard");
+        runOnMainSync(()->link.fail("test"));
+        awaitUi(()->!app.desktopText.open() && !app.controlling,"disconnect retained draft");
+    }
+    private boolean dockedExit(android.view.View bar,boolean exitOnLeft) {
+        var exit=app.operate;
+        int w=app.root.getWidth(),h=app.root.getHeight();
+        return app.controlling && !app.chrome && exit.isShown() && bar.isShown() &&
+            exit.getWidth()>=app.dp(44) && exit.getHeight()>=app.dp(44) &&
+            Math.abs(exit.getTop()+exit.getBottom()-h)<=app.dp(32) &&
+            (exitOnLeft ? exit.getLeft()>=app.dp(8) && exit.getRight()<w/2 && bar.getLeft()>w/2
+                        : exit.getRight()<=w-app.dp(8) && exit.getLeft()>w/2 && bar.getRight()<w/2);
+    }
+    private void verifyDuplex() throws Exception {
+        check("ranchu".equals(android.os.Build.HARDWARE),"disposable emulator only");
+        String origin="http://127.0.0.1:18861";
+        if(origin.equals(Pairing.saved(app)))runOnMainSync(()->Pairing.forget(app));
+        check(Pairing.saved(app).isEmpty(),"requires empty test pairing");
+        runOnMainSync(()->app.connect(origin+"/#"+"B".repeat(32)));
+        awaitUi(()->app.live && app.talk.isEnabled() && app.link.canDuplex(),"missing duplex capability");
+        startInPortrait();
+        var link=app.link;
+        var surface=app.surface;
+        var bar=app.root.findViewWithTag("duplex:bar");
+        var mute=(android.widget.TextView)app.root.findViewWithTag("duplex:mute");
+        runOnMainSync(()->{
+            if(previews)CaptureSettings.apply(app.getWindow(),true);
+            app.voiceMode.performClick();
+        });
+        // Wait for the picker to own focus first. Otherwise the previous activity focus
+        // can look like a successful return even before the focus-loss message arrives.
+        awaitUi(()->app.voicePicker!=null && app.voicePicker.getListView().hasWindowFocus() &&
+            !app.hasWindowFocus() && app.voicePicker.getListView().getChildCount()==3,"voice menu");
+        runOnMainSync(()->{
+            var choices=app.voicePicker.getListView();
+            check(choices.getItemAtPosition(2).equals(Language.tr("双向语音 · Codex")),"duplex choice");
+            choices.performItemClick(choices.getChildAt(2),2,choices.getItemIdAtPosition(2));
+        });
+        awaitUi(()->app.voicePicker==null && app.liveMic && app.hasWindowFocus(),"mode selection failed");
+        check(app.heldPress==0 && !bar.isShown() && micPackets(origin)==0,"mode selection opened the mic");
+        runOnMainSync(()->app.talk.performClick());
+        awaitUi(()->bar.isShown() && mute.isEnabled() && !app.talk.isShown(),"duplex not ready");
+        int press=app.heldPress;
+        for(int i=0;i<30 && micPackets(origin)<3;i++)Thread.sleep(100);
+        runOnMainSync(mute::performClick);
+        awaitUi(()->mute.getText().equals(Language.tr("开麦")),"mute did not take effect");
+        Thread.sleep(150);
+        int before=micPackets(origin);
+        check(before>=3,"no microphone packets");
+        runOnMainSync(()->{app.bars(true,false);app.rotate.performClick();});
+        awaitUi(()->app.floating && app.root.getWidth()>app.root.getHeight(),"failed to rotate");
+        awaitUi(()->app.hasWindowFocus() && landscapeFit(bar),"landscape duplex layout");
+        Thread.sleep(550);
+        check(app.heldPress==press && bar.isShown() && mute.getText().equals(Language.tr("开麦")) && micPackets(origin)==before,
+            "mute did not retain session");
+        runOnMainSync(mute::performClick);
+        awaitUi(()->mute.getText().equals(Language.tr("静音")),"could not resume");
+        for(int i=0;i<30 && micPackets(origin)==before;i++)Thread.sleep(100);
+        check(micPackets(origin)>before,"no microphone packets after resume");
+        SpaceSwipeInstrument.verifyFill(this,app,"right");
+        runOnMainSync(()->{app.bars(true,false);app.operate.performClick();});
+        awaitUi(()->dockedExit(bar,true),"exit should float opposite duplex");
+        check(!app.root.findViewWithTag("desktop:keyboard").isShown() && !app.textAllowed(),
+            "keyboard must be unavailable during duplex");
+        var swap=app.root.findViewWithTag("duplex:state");
+        runOnMainSync(swap::performClick);
+        awaitUi(()->dockedExit(bar,false) && app.heldPress==press,"exit did not follow duplex swap");
+        SpaceSwipeInstrument.tapGap(this,app,app.operate.getX()+app.operate.getWidth()/2f,
+            app.operate.getY()+app.operate.getHeight()/2f);
+        awaitUi(()->!app.controlling && app.chrome && app.bottom.isShown() && app.operate.isShown() &&
+            app.operate.getTop()>bar.getBottom() && app.heldPress==press,"exit did not restore toolbar");
+        runOnMainSync(()->{swap.performClick();app.operate.performClick();});
+        awaitUi(()->app.controlling && app.heldPress==press,"pointer stopped duplex");
+        SpaceSwipeInstrument.startDrag(this,app);
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        awaitUi(()->!app.controlling && bar.isShown() && app.heldPress==press,"lost audio exiting pointer");
+        takePreview("duplex");
+        runOnMainSync(()->app.root.findViewWithTag("duplex:stop").performClick());
+        awaitUi(()->app.heldPress==0 && !bar.isShown() && app.talk.isShown() && app.link==link
+            && app.surface==surface,"stopping audio dropped desktop");
+        Thread.sleep(350);
+        runOnMainSync(()->app.talk.performClick());
+        awaitUi(()->app.heldPress>press && bar.isShown() && mute.isEnabled(),"duplex reconnect");
+        runOnMainSync(()->link.fail("test"));
+        awaitUi(()->app.offline!=null && app.heldPress==0 && !bar.isShown(),"disconnect leaked duplex");
+        runOnMainSync(()->{app.returnHome.performClick();Pairing.forget(app);});
+    }
+    private void verifyDesktopVoice() throws Exception {
+        check("ranchu".equals(android.os.Build.HARDWARE),"disposable emulator only");
+        String origin="http://127.0.0.1:18861";
+        if(origin.equals(Pairing.saved(app)))runOnMainSync(()->Pairing.forget(app));
+        check(Pairing.saved(app).isEmpty(),"requires empty test pairing");
+        runOnMainSync(()->app.connect(origin+"/#"+"P".repeat(32)));
+        awaitUi(()->app.live && app.talk.isEnabled(),"no desktop frame");
+        startInPortrait();
+        Link link=app.link;
+        var surface=app.surface;
+        runOnMainSync(()->{
+            app.capture.save(false,true,false);
+            CaptureSettings.apply(app.getWindow(),true);
+            app.root.findViewWithTag("desktop:codex").performClick();
+            app.root.findViewWithTag("voice:project").performClick();
+        });
+        awaitUi(()->secure() && app.root.findViewWithTag("voice:history").isShown(),"project privacy");
+        runOnMainSync(()->app.root.findViewWithTag("voice:collapse").performClick());
+        awaitUi(()->!secure() && app.talk.isShown(),"desktop not restored");
+        for(int attempt=0;attempt<2;attempt++){
+            runOnMainSync(()->{
+                app.root.findViewWithTag("desktop:codex").performClick();
+                app.root.findViewWithTag("voice:dial").performClick();
+            });
+            awaitUi(()->app.root.findViewWithTag("voice:mute")!=null &&
+                app.root.findViewWithTag("voice:collapse").isShown() &&
+                app.root.findViewWithTag("voice:liveMute").isEnabled(),"call not ready");
+            runOnMainSync(()->app.root.findViewWithTag("voice:collapse").performClick());
+            awaitUi(()->app.root.findViewWithTag("voice:bar").isShown() && !app.talk.isShown(),"missing minimized controls");
+            runOnMainSync(()->{
+                app.startVoice();
+                app.root.findViewWithTag("voice:mute").performClick();
+            });
+            Thread.sleep(750);
+            awaitUi(()->app.heldPress==0 && app.live && app.link==link && app.surface==surface &&
+                surface.isShown() && !app.voiceMode.isEnabled() &&
+                ((android.widget.TextView)app.root.findViewWithTag("voice:mute")).getText()
+                    .equals(Language.tr("恢复麦克风")),"lost desktop or overlapping microphones");
+            runOnMainSync(()->app.root.findViewWithTag("voice:expand").performClick());
+            awaitUi(()->app.root.findViewWithTag("voice:panel").isShown() &&
+                !app.root.findViewWithTag("voice:bar").isShown(),"expand failed");
+            runOnMainSync(()->app.root.findViewWithTag("voice:collapse").performClick());
+            if(attempt==0){
+                runOnMainSync(()->app.root.findViewWithTag("voice:hangup").performClick());
+                awaitUi(()->app.link==link && app.live && app.talk.isShown() && app.voiceMode.isEnabled()
+                    && app.root.findViewWithTag("voice:panel")==null,"hangup disconnected desktop");
+            }
+        }
+        runOnMainSync(()->app.rotate.performClick());
+        var bar=app.root.findViewWithTag("voice:bar");
+        awaitUi(()->app.floating && app.link==link && landscapeFit(bar),"landscape call controls should float at the edge");
+        waitForIdleSync();
+        takePreview("call");
+        runOnMainSync(()->app.bars(true,false));
+        waitForIdleSync();
+        check(bar.getTop()>app.top.getBottom() && bar.getBottom()<app.operate.getTop(),"call controls cover toolbar");
+        verifyFill(bar,true);
+        runOnMainSync(()->app.root.findViewWithTag("voice:mute").performClick());
+        awaitUi(()->app.link==link && bar.isShown() && ((android.widget.TextView)app.root.findViewWithTag("voice:mute"))
+            .getText().equals(Language.tr("静音")),"could not unmute after fitting");
+        runOnMainSync(()->app.root.findViewWithTag("desktop:fill").performClick());
+        awaitUi(()->surface.getWidth()>=app.root.getWidth() && surface.getHeight()>=app.root.getHeight(),"call fill");
+        runOnMainSync(()->app.rotate.performClick());
+        awaitUi(()->!app.wide() && !app.fill.isShown() && app.link==link && app.surface==surface &&
+            bar.isShown() && bar.getWidth()>bar.getHeight() && surface.getBottom()<bar.getTop() &&
+            surface.getLeft()>=0 && surface.getRight()<=app.root.getWidth(),"portrait call did not restore uncropped video");
+        runOnMainSync(()->link.fail("test"));
+        awaitUi(()->app.offline!=null && app.root.findViewWithTag("voice:bar")==null &&
+            app.root.findViewWithTag("voice:panel")==null,"desktop loss left call active");
+        runOnMainSync(()->{app.returnHome.performClick();Pairing.forget(app);app.capture.save(false,false,false);});
+    }
+
     private void verifyPlayer() throws Exception {
         check("ranchu".equals(android.os.Build.HARDWARE) || android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk"),"emulator only");
         if("http://127.0.0.1:18861".equals(Pairing.saved(app)))
@@ -195,23 +490,25 @@ public final class LoginInstrument extends Instrumentation {
         CaptureSettings saved=new CaptureSettings(app);
         check(saved.allowed(CaptureSettings.Page.DESKTOP) && !saved.allowed(CaptureSettings.Page.HOME)
             && !saved.allowed(CaptureSettings.Page.LOGIN),"independent capture preferences");
-        String code="/#"+"x".repeat(32);
+        String code="/#"+"P".repeat(32);
         android.view.View landing=app.landing;
         runOnMainSync(()->app.connect("http://127.0.0.1:18862"+code));
         awaitUi(()->!app.connecting && app.link==null,"offline timeout");
         check(app.landing==landing && landing.isShown() && !app.live,"offline player flash");
         runOnMainSync(()->app.connect("http://127.0.0.1:18861"+code));
         awaitUi(()->app.live && app.talk.isEnabled(),"no decoded frame");
+        startInPortrait();
         check(!secure(),"desktop capture permission");
         awaitUi(()->app.surface.getHeight()>0 && app.surface.getBottom()<app.talk.getTop(),"mic covered portrait desktop");
         awaitUi(()->app.talk.isShown() && app.talk.getWidth()>0,"voice button in portrait");
         check(Math.abs(app.talk.getX()+app.talk.getWidth()/2f-app.root.getWidth()/2f)<3,"portrait center");
         runOnMainSync(()->{
-            app.switchVoiceMode();
+            app.selectVoiceMode(1);
             check(!app.liveMic && app.heldPress==0,"meter cannot start live audio");
-            app.audio="blackhole";app.switchVoiceMode();
+            app.clearIssue();
+            app.audio="blackhole";app.selectVoiceMode(1);
             check(app.liveMic && app.heldPress==0,"select live mode muted");
-            app.switchVoiceMode();app.audio="meter";app.styleTalk();
+            app.selectVoiceMode(0);app.audio="meter";app.styleTalk();
             check(!app.liveMic && app.heldPress==0,"switch back muted");
         });
         takePreview("portrait");
@@ -219,15 +516,22 @@ public final class LoginInstrument extends Instrumentation {
         runOnMainSync(()->app.rotate.performClick());
         awaitUi(()->app.floating && !app.chrome && app.talk.isShown() && !app.top.isShown()
             && !app.bottom.isShown() && app.talk.getWidth()>0,"landscape controls");
-        check(Math.abs(app.talk.getX()+app.talk.getWidth()/2f-app.root.getWidth()/2f)<3,"horizontal center");
-        int gap=app.root.getHeight()-app.talk.getBottom();
-        check(gap>=app.dp(16) && gap<=app.dp(80),"bottom safe area");
-        awaitUi(()->app.surface.getBottom()<app.talk.getTop(),"mic covered landscape desktop");
+        awaitUi(()->landscapeFit(app.talk),"landscape microphone must float without reserving a row");
+        waitForIdleSync();
+        // The new layout can appear before the rotation animation briefly drops
+        // focus. A real press would be cancelled during that transition.
+        long[] focusedSince={0};
+        awaitUi(()->{
+            long now=android.os.SystemClock.uptimeMillis();
+            if(!app.hasWindowFocus() || !app.foreground)focusedSince[0]=0;
+            else if(focusedSince[0]==0)focusedSince[0]=now;
+            return focusedSince[0]!=0 && now-focusedSince[0]>=600;
+        },"rotation not settled");
         final int videoHeight=app.surface.getHeight();
         runOnMainSync(()->{
             app.heldPress=17;
             app.styleTalk();
-            check(app.surface.getBottom()<app.talk.getTop(),"active mic overlaps video");
+            check(landscapeFit(app.talk),"active mic shrank video");
             app.new Listener(app.screenId).status("meter",30,16384,true);
         });
         awaitUi(()->app.talk.getText().toString().contains("%"),"level missing from meter button");
@@ -236,13 +540,14 @@ public final class LoginInstrument extends Instrumentation {
             check(app.surface.getHeight()==videoHeight,"video moved on mute");
         });
         runOnMainSync(()->app.bars(true,false));
-        awaitUi(()->app.bottom.isShown() && (app.bottom.getRight()<app.talk.getLeft()
-            || app.bottom.getBottom()<app.talk.getTop()),"toolbar covers talk");
+        awaitUi(()->app.bottom.isShown() && app.bottom.getRight()<app.operate.getLeft()
+            && app.talk.getBottom()<app.operate.getTop(),"toolbar covers talk");
         runOnMainSync(()->app.bars(false,false));
         awaitUi(()->app.talk.isShown() && !app.chrome,"talk hidden with HUD");
         runOnMainSync(()->app.bars(true,false));
         waitForIdleSync();
         takePreview("wide");
+        verifyFill(app.talk,false);
         var original=app.surface;
         runOnMainSync(()->app.link.fail("网络超时"));
         awaitUi(()->app.offline!=null && app.reconnectButton.isShown(),"missing reconnect");
@@ -307,6 +612,24 @@ public final class LoginInstrument extends Instrumentation {
             Intent start=new Intent(getTargetContext(),MainActivity.class);
             start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             app=(MainActivity)startActivitySync(start);
+            if(desktopText){
+                verifyDesktopText();
+                result.putString("desktopText","PASS direct click, keyboard, focus, single-line insert, trackpad, voice exclusion and disconnect");
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
+            if(duplex){
+                verifyDuplex();
+                result.putString("duplex","PASS two-way audio, rotate, mute, resume, space, pointer, stop, reconnect, disconnect");
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
+            if(desktopVoice){
+                verifyDesktopVoice();
+                result.putString("desktopVoice","PASS desktop preserved, secure projects, mute, hangup, landscape fit/fill, swipe during call, disconnect");
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
             if(mic){
                 OfflineSpeechTest.verifyButton(this,app);
                 result.putString("mic","PASS offline voice button, start, cancel, page change and silence timeout");
@@ -333,7 +656,7 @@ public final class LoginInstrument extends Instrumentation {
             verifyDirectPairing();
             if(player){
                 verifyPlayer();
-                result.putString("player","PASS capture preferences, direct pairing, desktop swipes, centered voice, mode switch, freeze, reconnect, exit");
+                result.putString("player","PASS capture preferences, direct pairing, desktop swipes, floating voice, mode switch, freeze, reconnect, exit");
                 finish(Activity.RESULT_OK,result);
                 return;
             }

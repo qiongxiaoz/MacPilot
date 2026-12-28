@@ -79,7 +79,70 @@ final class VoicePlaybackInstrument {
         if (failure.get() != null) throw failure.get();
     }
 
+    private static void desktopQueue() {
+        VoiceReplyStream.DesktopQueue queue = new VoiceReplyStream.DesktopQueue();
+        ByteString frame = ByteString.encodeUtf8("live");
+        for (int i = 0; i < 100; i++) {
+            queue.offer(frame, i * 20L);
+            if (queue.poll(i * 20L + 18) != frame) throw new AssertionError("normal pacing lost a packet");
+        }
+        // A burst can contain three packets after one delayed screen frame.
+        for (int i = 0; i < 100; i++) queue.offer(ByteString.of((byte)i), 2200);
+        for (int i = 97; i < 100; i++) {
+            ByteString next = queue.poll(2200 + (i - 97) * 20L);
+            if (next == null || next.getByte(0) != i) throw new AssertionError("stale desktop backlog");
+        }
+        if (queue.poll(2240) != null) throw new AssertionError("extra desktop packets");
+        queue.offer(ByteString.encodeUtf8("expired"), 2300);
+        queue.offer(frame, 2350);
+        if (queue.poll(2360) != frame) throw new AssertionError("expired reply played after a stall");
+        queue.offer(frame, 2400);
+        if (queue.poll(2500) != null) throw new AssertionError("old tail survived a gap");
+    }
+
+    private static void desktop() {
+        AtomicReference<RuntimeException> failure = new AtomicReference<>();
+        VoiceReplyStream stream = new VoiceReplyStream(failure::set, true);
+        ByteString frame = ByteString.of(ByteBuffer.allocate(1928).putInt(0).putInt(17).array());
+        reject(stream.output, frame.substring(0, 1927));
+        reject(stream.output, ByteString.of(ByteBuffer.allocate(1928).putInt(1).putInt(17).array()));
+        reject(stream.output, ByteString.of(new byte[1928]));
+        // Stall the worker while overflowing the queue, then send fresh packets
+        // to warm up the route even if Android took >60 ms to start the thread.
+        for (int i = 0; i < 100; i++) stream.enqueue(frame);
+        stream.start();
+        try {
+            long deadline = SystemClock.uptimeMillis() + 1500;
+            while (stream.output.played() < 960 && failure.get() == null && SystemClock.uptimeMillis() < deadline) {
+                stream.enqueue(frame);
+                SystemClock.sleep(20);
+            }
+            if (failure.get() != null) throw failure.get();
+            if (stream.output.played() < 960) throw new AssertionError("no desktop audio");
+            long previous = stream.output.played();
+            long start = SystemClock.uptimeMillis();
+            for (int i = 0; i < 50; i++) {
+                long due = start + 20L * i;
+                if (i == 20) due += 20; // One missed send, then two packets together.
+                long wait = due - SystemClock.uptimeMillis();
+                if (wait > 0) SystemClock.sleep(wait);
+                stream.enqueue(frame);
+            }
+            if (failure.get() != null) throw failure.get();
+            if (stream.output.played() - previous < 36 * 960)
+                throw new AssertionError("paced desktop playback stalled");
+        } finally {
+            stream.stop();
+        }
+        long deadline = SystemClock.uptimeMillis() + 1000;
+        while (stream.output.played() > 0 && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(10);
+        if (stream.output.played() != 0) throw new AssertionError("desktop output not released");
+        if (failure.get() != null) throw failure.get();
+    }
+
     static String run() {
+        desktopQueue();
+        desktop();
         streaming();
         VoiceReplyPlayer player = new VoiceReplyPlayer();
         try {
@@ -97,7 +160,7 @@ final class VoicePlaybackInstrument {
             if (player.play(packet(24000, 1, 960)) != 960) throw new AssertionError("rate change");
             player.stop();
             if (player.play(packet(24000, 1, 960)) != 0) throw new AssertionError("stopped");
-            return "PASS no underrun across 260 ms gap and WebRTC bursts, short reply, partial writes, format changes, invalid data and stop";
+            return "PASS desktop PCM and overload, 260 ms gap and WebRTC bursts, short reply, partial writes, format changes, invalid data and stop";
         } finally {
             player.release();
         }
