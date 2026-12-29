@@ -91,11 +91,32 @@ final class SpaceSwipeInstrument {
         expectPointer("");
     }
 
+    static void scroll(Instrumentation test,MainActivity app) throws Exception {
+        var video=app.surface;
+        float x=Math.max(0,video.getLeft())+.5f*Math.min(video.getWidth(),app.root.getWidth());
+        float y=Math.max(0,video.getTop())+.5f*Math.min(video.getHeight(),app.root.getHeight());
+        test.runOnMainSync(()->{
+            long now=SystemClock.uptimeMillis();
+            for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}){
+                float py=action==MotionEvent.ACTION_DOWN?y:y-video.getHeight()*.15f;
+                var e=MotionEvent.obtain(now,now,action,x,py,0);
+                try {app.root.dispatchTouchEvent(e);} finally {e.recycle();}
+            }
+        });
+        SystemClock.sleep(250);
+        var event=expectPointer("scroll");
+        if(!(event.getDouble("dy")<0 && event.getDouble("dy")>=-.15) ||
+           Math.abs(video.getLeft()+event.getDouble("x")*(video.getWidth()-1)-x)>1 ||
+           Math.abs(video.getTop()+event.getDouble("y")*(video.getHeight()-1)-y)>1 ||
+           app.desktopText.open())throw new AssertionError("Scroll lost anchor or opened keyboard");
+    }
+
     static void startDrag(Instrumentation test,MainActivity app) throws Exception {
         // The preceding pinch or control tap must not click. Then target an
         // off-centre pixel on both the fitted and the panned, cropped desktop.
         test.waitForIdleSync();
         expectPointer("");
+        scroll(test,app);
         var video=app.surface;
         float tx=Math.max(0,video.getLeft())+.36f*Math.min(video.getWidth(),app.root.getWidth());
         float ty=Math.max(0,video.getTop())+.63f*Math.min(video.getHeight(),app.root.getHeight());

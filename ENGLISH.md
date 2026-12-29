@@ -70,7 +70,8 @@ Both apps follow the system language. Use the globe on your Mac or **Language** 
 ## View and control your desktop
 
 - **See the whole display.** Turn your phone sideways to hide the toolbars. Double-tap or pinch to zoom, drag to pan and tap **Fit** to reset the view.
-- **Virtual mouse.** Grant Accessibility on the Mac and enable **Allow mouse control from paired phones**. Tap **Control** and slide one finger to move the pointer. Tap anywhere to click at the pointer, or hold and slide to drag. Lift to release. Use two fingers to pan or zoom. Tap **Exit Control** to return to viewing.
+- **Virtual mouse.** Grant Accessibility on the Mac and enable **Allow mouse control from paired phones**. Tap **Control** to use direct touch. Tap to click or swipe vertically with one finger to scroll the pane where you start (both apps 0.6.19 or later). Hold and slide to drag. Tap **Touch** to switch to the trackpad and slide one finger to move the pointer. Lift to release. Use two fingers to pan or zoom. Tap **Exit Control** to return to viewing.
+- **Text input.** With both apps on 0.6.20 or later, authorize Codex and other apps separately on the Mac. Stop voice, enter **Control** and tap **Keyboard**. You can draft first and tap **Choose field** to place the caret. Tap **Insert** to write one line at the verified caret, then send manually. Some custom editors do not expose a writable text field.
 - **Resume after a drop.** Audio stops and the last frame stays visible. Tap **Reconnect** to resume in place or **Return Home** to leave.
 
 ## Talk to Skydive

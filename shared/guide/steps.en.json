@@ -137,7 +137,7 @@
   {
     "title": "Desktop control and text input",
     "image": "access",
-    "body": "In Mac settings, allow mouse control and grant Accessibility. On Android, select Control and tap a target to click. Tap Touch to switch to a trackpad. Hold and slide to drag, or pan and zoom with two fingers.\n\nAllow text input in Codex separately on the Mac. Hang up and stop audio forwarding, then tap the Codex text box. Tap Keyboard if needed. Type or dictate with your keyboard, select Insert, review the text and send it in Codex.",
+    "body": "In Mac settings, allow mouse control and grant Accessibility. On Android, select Control and tap a target to click. Swipe up or down with one finger to scroll the pane under your finger. Tap Touch to switch to a trackpad. Hold and slide to drag, or pan and zoom with two fingers.\n\nAuthorize Codex or other apps separately on the Mac. Stop voice, then tap a text field or open Keyboard. To draft first, type and tap Choose field. Select a Mac text field, then tap Insert. Review and send manually.",
     "actions": [],
     "help": [
       {

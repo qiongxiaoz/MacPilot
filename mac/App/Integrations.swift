@@ -45,11 +45,15 @@ enum AudioDevices {
 }
 
 extension DesktopPointer {
-    func send(_ action:Action, on display:CGDirectDisplayID, x:Double, y:Double) -> Bool {
+    func send(_ action:Action, on display:CGDirectDisplayID, x:Double, y:Double, dy:Double?=nil) -> Bool {
         guard CGDisplayIsActive(display) != 0, AXIsProcessTrusted(), CGPreflightPostEventAccess(),
               let point=Self.point(in:CGDisplayBounds(display),x:x,y:y) else {
             cancel()
             return false
+        }
+        if action == .scroll {
+            guard let dy, let pixels=Self.scrollPixels(dy:dy,height:CGDisplayBounds(display).height) else {return false}
+            return send(.scroll,at:point,scrollPixels:pixels)
         }
         return send(action,at:point)
     }

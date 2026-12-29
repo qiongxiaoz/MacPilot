@@ -12,6 +12,11 @@ struct DesktopPointerTest {
         precondition(DesktopPointer.point(in:bounds,x:.nan,y:0.5)==nil)
         precondition(DesktopPointer.point(in:bounds,x:0.5,y:1.01)==nil)
         precondition(DesktopPointer.point(in:.zero,x:0,y:0)==nil)
+        for invalid in [0, 0.26, -0.26, .nan, .infinity] as [Double] {
+            precondition(DesktopPointer.scrollPixels(dy:invalid,height:900)==nil)
+        }
+        precondition(DesktopPointer.scrollPixels(dy:0.1,height:900)==90)
+        precondition(DesktopPointer.scrollPixels(dy:-0.25,height:4096)==(-512))
 
         var events=[CGEvent]()
         let pointer=DesktopPointer {events.append($0)}
@@ -24,7 +29,17 @@ struct DesktopPointerTest {
         precondition(events.map(\.type)==[.mouseMoved,.leftMouseDown,.leftMouseUp])
         precondition(events.map(\.location)==[a,b,b])
         events=[]
+        for delta:Int32 in [-45,60] {
+            precondition(pointer.send(.scroll,at:b,scrollPixels:delta))
+            let wheel=events.last!
+            precondition(wheel.type == .scrollWheel && wheel.location == b && wheel.flags.isEmpty)
+            precondition(wheel.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)==Int64(delta))
+            precondition(wheel.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)==0)
+        }
+        precondition(!pointer.send(.scroll,at:b,scrollPixels:513) && events.count==2)
+        events=[]
         send(.down,a)
+        precondition(!pointer.send(.scroll,at:b,scrollPixels:25))
         send(.down,b)
         send(.move,b)
         send(.click,b)

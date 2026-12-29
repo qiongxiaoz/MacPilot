@@ -20,7 +20,7 @@ work="$(mktemp -d "$PWD/.build/macos.XXXXXXXX")"
 echo "Build folder $work"
 app="$work/host-root/MacPilot.app"
 mic="$work/mic-root/SkydiveMobileMic.driver"
-version="0.6.18"
+version="0.6.20"
 product="$work/MacPilot-$version-arm64.pkg"
 mkdir -p "$app/Contents/"{MacOS,Resources,Helpers} "$mic/Contents/MacOS" "$work/packages" "$work/SkydiveMobile.iconset"
 export MACOSX_DEPLOYMENT_TARGET=14.0

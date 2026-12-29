@@ -10,6 +10,14 @@ import Foundation
         }
         precondition(DesktopText.valid("请解释一下 👩‍💻"))
         precondition(DesktopText.valid(String(repeating: "😀", count: 256)))
+        let codexOnly = DesktopText.Scope(codex: true, otherApps: false)
+        let general = DesktopText.Scope(codex: false, otherApps: true)
+        precondition(!codexOnly.permits("com.apple.TextEdit"))
+        precondition(general.permits("com.apple.TextEdit"))
+        for blocked in ["", "com.openai.codex", "com.apple.Terminal", "com.googlecode.iterm2",
+                        "com.mitchellh.ghostty", "com.apple.loginwindow"] {
+            precondition(!general.permits(blocked))
+        }
 
         let window = AXUIElementCreateApplication(101)
         let field = AXUIElementCreateApplication(102)
@@ -23,10 +31,29 @@ import Foundation
             kAXTextAreaRole as NSString, AXValueCreate(.axError, &none)!, kCFBooleanTrue, kCFBooleanTrue,
             window, AXValueCreate(.cgPoint, &origin)!, AXValueCreate(.cgSize, &size)!, AXValueCreate(.cfRange, &range)!
         ]
-        func read(_ values: [AnyObject], at point: CGPoint? = nil) -> Int? {
-            DesktopText.caret(in: values, window: window, bounds: display, at: point)
+        func read(_ values: [AnyObject], at point: CGPoint? = nil, otherApp: Bool = false) -> Int? {
+            DesktopText.caret(in: values, window: window, bounds: display, at: point, otherApp: otherApp)
         }
         precondition(read(metadata) == 13 && read(metadata, at: inside) == 13)
+        var native = metadata
+        var absent = AXError.attributeUnsupported
+        native[0] = kAXTextFieldRole as NSString
+        native[1] = AXValueCreate(.axError, &absent)!
+        precondition(read(native, otherApp: true) == 13)
+        precondition(read(native, at: CGPoint(x: -753, y: 451), otherApp: true) == 13)
+        precondition(read(native, at: CGPoint(x: -762, y: 451), otherApp: true) == nil)
+        native[1] = kAXSearchFieldSubrole as NSString
+        precondition(read(native) == nil)
+        precondition(read(native, otherApp: true) == 13)
+        native[1] = kAXSecureTextFieldSubrole as NSString
+        precondition(read(native, otherApp: true) == nil)
+        var area = metadata
+        area[1] = AXValueCreate(.axError, &absent)!
+        area[2] = AXValueCreate(.axError, &absent)!
+        precondition(read(area) == nil)
+        precondition(read(area, otherApp: true) == 13)
+        area[2] = kCFBooleanFalse
+        precondition(read(area, otherApp: true) == nil)
         precondition(read(metadata, at: CGPoint(x: -100, y: 430)) == nil)
         precondition(read(Array(metadata.dropLast())) == nil)
         func reject(_ index: Int, _ value: AnyObject) {

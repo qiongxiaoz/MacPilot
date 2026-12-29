@@ -7,7 +7,7 @@ import java.util.List;
 public final class TrackpadTest {
     private static void directTouch(){
         List<String> sent=new ArrayList<>();
-        Trackpad pad=new Trackpad(6,2,450,(type,x,y)->{
+        Trackpad pad=new Trackpad(6,2,450,(type,x,y,dy)->{
             assert x>=0 && x<=1 && y>=0 && y<=1;
             sent.add(type);
             return true;
@@ -58,10 +58,55 @@ public final class TrackpadTest {
         assert sent.equals(List.of("down","cancel"));
     }
 
+    private static void scrolling(){
+        List<Double> deltas=new ArrayList<>();
+        Trackpad pad=new Trackpad(6,2,450,(type,x,y,dy)->{
+            assert type.equals("scroll") && x==.25 && y==.5;
+            deltas.add(dy);
+            return true;
+        });
+        pad.start(200,250,801,501,0);
+        pad.move(201,246,5);
+        assert deltas.isEmpty();
+        pad.move(202,230,10);
+        pad.move(210,220,15);
+        pad.move(212,218,20);
+        assert pad.nextDelay(20)==7;
+        pad.pulse(27);
+        pad.pulse(500);
+        assert !pad.dragging() && pad.nextDelay(500)==-1;
+        pad.move(212,235,510);
+        pad.end(216,240,514);
+        pad.pulse(527);
+        assert deltas.equals(List.of(-14.,-12.,17.,5.));
+
+        deltas.clear();
+        pad.start(200,250,801,501,600);
+        pad.move(215,251,610);
+        pad.end(215,350,620);
+        assert deltas.isEmpty();
+        pad.start(200,250,801,501,700);
+        pad.move(200,265,710);
+        pad.move(200,280,717);
+        pad.cancel(); // second finger, lost focus or rotation
+        pad.pulse(780);
+        pad.end(200,300,820);
+        assert deltas.equals(List.of(9.));
+        pad.start(200,250,801,501,900);
+        pad.end(200,205,930);
+        assert deltas.equals(List.of(9.,-39.));
+        pad.start(200,250,801,501,1000);
+        for(int i=1;i<=180;i++)pad.move(200,250+i,1000+i);
+        pad.end(200,430,1181);
+        pad.pulse(1200);
+        assert deltas.size()<=15 && deltas.stream().mapToDouble(d->d).sum()==144.;
+    }
+
     public static void main(String[] args) {
         directTouch();
+        scrolling();
         List<String> sent=new ArrayList<>();
-        Trackpad pad=new Trackpad(6,2,450,(type,x,y)->{
+        Trackpad pad=new Trackpad(6,2,450,(type,x,y,dy)->{
             assert x>=0 && x<=1 && y>=0 && y<=1;
             sent.add(type);
             return true;
@@ -122,7 +167,7 @@ public final class TrackpadTest {
 
         // A denied press cannot turn into a click or resume dragging.
         sent.clear();
-        Trackpad offline=new Trackpad(6,2,450,(type,x,y)->{sent.add(type);return false;});
+        Trackpad offline=new Trackpad(6,2,450,(type,x,y,dy)->{sent.add(type);return false;});
         offline.setDirect(false);
         offline.start(10,10,100,100,0);
         offline.pulse(450);

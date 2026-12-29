@@ -151,6 +151,10 @@ class DuplexTests(unittest.IsolatedAsyncioTestCase):
         self.send("pointer", action="click", x=.5, y=.5)
         self.send("space", direction="left")
         self.assertEqual([e.args[0] for e in emit.call_args_list], ["pointer", "space"])
+        self.send("pointer", action="scroll", x=.25, y=.6, dy=-.125)
+        self.assertEqual(emit.call_args.kwargs["action"], "scroll")
+        self.assertEqual(emit.call_args.kwargs["dy"], -.125)
+        self.assertTrue(s.duplex_active)
         self.now += .3
         s.voice.tick()
         self.send("pong", press=press)

@@ -57,10 +57,11 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private int fps;
     private final Pairing pairing;
     private boolean challenged,ready;
-    private volatile boolean control,clicks,pointerEnabled;
+    private volatile boolean control,clicks,pointerEnabled,scrollEnabled;
     boolean hasFrame(){return first==0 && !closed;}
     boolean canClick(){return clicks && hasFrame();}
     boolean canPoint(){return canClick() && pointerEnabled;}
+    boolean canScroll(){return canPoint() && scrollEnabled;}
     boolean canDuplex(){return hasFrame() && decoder!=null && duplexEnabled;}
     boolean canType(){return canPoint() && decoder!=null && textEnabled && talk.id()==0;}
 
@@ -70,7 +71,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         try {
             JSONObject msg=new JSONObject().put("type","desktopText").put("id",++textSeq)
                 .put("beacon",beacon).put("action",text==null?"focus":"insert");
-            if(text==null)msg.put("auto",auto);
+            if(text==null)msg.put("auto",auto).put("general",true);
             else msg.put("token",token).put("text",text);
             return socket.send(msg.toString())?textSeq:0;
         } catch(org.json.JSONException invalid){return 0;}
@@ -100,12 +101,17 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private void cancelDrag(){
         if(!dragging)return;
         dragging=false;
-        sendPointer("cancel",dragX,dragY);
+        sendPointer("cancel",dragX,dragY,0);
     }
-    private boolean sendPointer(String action,double x,double y){
-        return socket.send("{\"type\":\"pointer\",\"action\":\""+action+"\",\"x\":"+x+",\"y\":"+y+",\"beacon\":"+beacon+"}");
+    private boolean sendPointer(String action,double x,double y,double dy){
+        String delta=dy==0?"":",\"dy\":"+dy;
+        return socket.send("{\"type\":\"pointer\",\"action\":\""+action+"\",\"x\":"+x+",\"y\":"+y+delta+",\"beacon\":"+beacon+"}");
     }
-    synchronized boolean pointer(String action,double x,double y){
+    boolean pointer(String action,double x,double y){return pointer(action,x,y,0);}
+    synchronized boolean pointer(String action,double x,double y,double dy){
+        if("scroll".equals(action)){
+            if(!canScroll() || !Double.isFinite(dy) || dy==0 || Math.abs(dy)>.25)return false;
+        }else if(dy!=0)return false;
         boolean cancel="cancel".equals(action);
         if(cancel || !canPoint() || talk.blocksPointer() || now()-last>300 || now()-viewChanged<330
                 || !(x>=0 && x<=1 && y>=0 && y<=1) || socket.queueSize()>4096){
@@ -114,7 +120,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         }
         // A refused or interrupted press cannot be revived by a delayed drag.
         if(("drag".equals(action) || "up".equals(action))!=dragging)return false;
-        if(!sendPointer(action,x,y)){
+        if(!sendPointer(action,x,y,dy)){
             cancelDrag();
             return false;
         }
@@ -219,6 +225,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                         control=j.optBoolean("skydive",false);
                         clicks=j.optBoolean("clicks",false);
                         pointerEnabled=j.optBoolean("pointer",false);
+                        scrollEnabled=Boolean.TRUE.equals(j.opt("scroll"));
                         textEnabled=Boolean.TRUE.equals(j.opt("desktopText"));
                         spaceSupport=j.has("spaces");
                         spacesEnabled=j.optBoolean("spaces",false);

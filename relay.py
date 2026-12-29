@@ -88,8 +88,12 @@ class Session:
         if action == "cancel":
             self.cancel_drag()
             return
-        if action not in ("move", "click", "down", "drag", "up"):
+        if action not in ("move", "click", "down", "drag", "up", "scroll"):
             return
+        if action == "scroll":
+            dy = message.get("dy")
+            if type(dy) not in (int, float) or not 0 < abs(dy) <= .25:
+                return
         x, y = message.get("x"), message.get("y")
         if (not (self.click if legacy else self.pointer) or not self.video.frames or not self.acked
                 or self.voice_blocks_input or now - self.last_crop < .30
@@ -105,7 +109,7 @@ class Session:
             if beacon <= self.last_click_beacon:
                 return
             self.last_click_beacon = beacon
-        if action in ("move", "drag"):
+        if action in ("move", "drag", "scroll"):
             if now - self.last_motion < .01:
                 return
             self.last_motion = now
@@ -121,6 +125,9 @@ class Session:
             self.drag_point = None
         if legacy:
             self.click(*point)
+        elif action == "scroll":
+            # The phone measures travel as a fraction of the streamed frame.
+            self.pointer(action, *point, dy / zoom)
         else:
             self.pointer(action, *point)
 
@@ -234,7 +241,7 @@ class Session:
                           duplex=bool(self.duplex and self.duplex.available()),
                           desktopText=bool(self.desktop_text and self.desktop_text.tick()),
                           skydive=bool(self.skydive), mic=self.voice.mode, clicks=bool(self.click),
-                          pointer=bool(self.pointer), spaces=bool(self.space))
+                          pointer=bool(self.pointer), scroll=bool(self.pointer), spaces=bool(self.space))
                 self.voice.peak = 0
                 await asyncio.sleep(.12)
         except Exception as exc:

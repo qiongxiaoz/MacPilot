@@ -186,6 +186,17 @@ public final class LoginInstrument extends Instrumentation {
         });
         awaitUi(()->!app.wide() && !app.floating && app.talk.isShown() && !app.fill.isShown(),"portrait setup");
     }
+    private void awaitRotationFocus() throws Exception {
+        // The new layout can appear before the rotation animation briefly drops
+        // focus. A real press would be cancelled during that transition.
+        long[] focusedSince={0};
+        awaitUi(()->{
+            long now=android.os.SystemClock.uptimeMillis();
+            if(!app.hasWindowFocus() || !app.foreground)focusedSince[0]=0;
+            else if(focusedSince[0]==0)focusedSince[0]=now;
+            return focusedSince[0]!=0 && now-focusedSince[0]>=600;
+        },"rotation not settled");
+    }
     private boolean landscapeFit(android.view.View controls) {
         int w=app.root.getWidth(), h=app.root.getHeight();
         var video=app.surface;
@@ -213,7 +224,8 @@ public final class LoginInstrument extends Instrumentation {
         check(controls.isShown() && controls.getBottom()<app.operate.getTop(),"floating controls cover toolbar");
         takePreview(inCall?"callFill":"fill");
         SpaceSwipeInstrument.twoFingers(this,app,1);
-        check(original.getLeft()==0 && original.getTop()==0 && app.z==1,"two fingers could not reveal menu");
+        // Panning changes LayoutParams. Read the bounds after the next layout pass.
+        awaitUi(()->original.getLeft()==0 && original.getTop()==0 && app.z==1,"two fingers could not reveal menu");
         var side=app.root.findViewWithTag("desktop:voiceSide");
         check(side!=null && side.isShown() && app.bottom.getRight()<app.operate.getLeft(),"missing voice swap");
         runOnMainSync(()->side.performClick());
@@ -242,7 +254,7 @@ public final class LoginInstrument extends Instrumentation {
             }
         }
         SpaceSwipeInstrument.twoFingers(this,app,-1);
-        check(original.getBottom()==app.root.getHeight() && original.getRight()==app.root.getWidth()
+        awaitUi(()->original.getBottom()==app.root.getHeight() && original.getRight()==app.root.getWidth()
             && app.z==1 && app.controlling,"two fingers could not reveal lower edge in control");
         SpaceSwipeInstrument.startDrag(this,app);
         sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
@@ -279,6 +291,7 @@ public final class LoginInstrument extends Instrumentation {
         runOnMainSync(()->{app.bars(true,false);app.operate.performClick();});
         awaitUi(()->app.controlling && mode.isShown() && keyboard.isShown(),"input tools");
         Thread.sleep(400);
+        SpaceSwipeInstrument.scroll(this,app);
         SpaceSwipeInstrument.tap(this,app,surface.getLeft()+surface.getWidth()*.64f,
             surface.getTop()+surface.getHeight()*.48f);
         SpaceSwipeInstrument.expectPointer("click");
@@ -307,10 +320,58 @@ public final class LoginInstrument extends Instrumentation {
         SpaceSwipeInstrument.expectPointer("click");
         Thread.sleep(400);
         check(!app.desktopText.open(),"trackpad triggered automatic keyboard");
+        runOnMainSync(()->{
+            keyboard.performClick();
+            check(app.desktopText.open(),"manual keyboard waited for Mac focus");
+        });
+        awaitUi(()->draftAction("选位置"),"no local draft without focus");
+        runOnMainSync(()->{
+            draftField().setText("本地草稿");
+            draftButton().performClick();
+        });
+        awaitUi(()->!app.desktopText.open() && app.hasWindowFocus(),"cannot reselect");
+        Thread.sleep(200);
+        SpaceSwipeInstrument.tap(this,app,app.root.getWidth()/2f,app.root.getHeight()/2f);
+        SpaceSwipeInstrument.expectPointer("click");
+        Thread.sleep(300);
         runOnMainSync(keyboard::performClick);
-        awaitUi(()->app.desktopText.open(),"manual keyboard");
+        awaitUi(()->draftAction("填入"),"new target");
+        runOnMainSync(()->{
+            check(draftField().getText().toString().equals("本地草稿"),"lost unbound draft");
+            draftButton().performClick(); // fixture rejects this edit
+        });
+        awaitUi(()->draftAction("选位置"),"unconfirmed edit was retried or dismissed");
+        runOnMainSync(()->{
+            check(draftField().getText().toString().equals("本地草稿"),"lost rejected draft");
+            draftButton().performClick();
+        });
+        awaitUi(()->!app.desktopText.open() && app.hasWindowFocus(),"reselect after rejection");
+        Thread.sleep(300);
+        runOnMainSync(keyboard::performClick);
+        awaitUi(()->draftAction("填入"),"manual keyboard");
+        runOnMainSync(()->{
+            check(draftField().getText().toString().equals("本地草稿"),"lost draft on reselect");
+            draftField().setText("你好 Mac 👋");
+            draftButton().performClick();
+            draftButton().performClick();
+        });
+        awaitUi(()->!app.desktopText.open() && app.hasWindowFocus(),"manual insert not confirmed");
+        Thread.sleep(300);
+        check(SpaceSwipeInstrument.expectPointer("insert").getInt("count")==2,"duplicate insert");
+        runOnMainSync(keyboard::performClick);
+        awaitUi(()->draftAction("填入") && draftField().length()==0,"confirmed draft retained");
         runOnMainSync(()->link.fail("test"));
         awaitUi(()->!app.desktopText.open() && !app.controlling,"disconnect retained draft");
+    }
+    private android.widget.EditText draftField(){
+        return app.desktopText.dialog.getWindow().getDecorView().findViewWithTag("desktop:draft");
+    }
+    private android.widget.TextView draftButton(){
+        return app.desktopText.dialog.getWindow().getDecorView().findViewWithTag("desktop:insert");
+    }
+    private boolean draftAction(String label){
+        return app.desktopText.open() && draftField().hasWindowFocus() && draftButton().isEnabled()
+            && draftButton().getText().toString().equals(Language.tr(label));
     }
     private boolean dockedExit(android.view.View bar,boolean exitOnLeft) {
         var exit=app.operate;
@@ -360,6 +421,7 @@ public final class LoginInstrument extends Instrumentation {
         runOnMainSync(()->{app.bars(true,false);app.rotate.performClick();});
         awaitUi(()->app.floating && app.root.getWidth()>app.root.getHeight(),"failed to rotate");
         awaitUi(()->app.hasWindowFocus() && landscapeFit(bar),"landscape duplex layout");
+        awaitRotationFocus();
         Thread.sleep(550);
         check(app.heldPress==press && bar.isShown() && mute.getText().equals(Language.tr("开麦")) && micPackets(origin)==before,
             "mute did not retain session");
@@ -446,6 +508,7 @@ public final class LoginInstrument extends Instrumentation {
         runOnMainSync(()->app.rotate.performClick());
         var bar=app.root.findViewWithTag("voice:bar");
         awaitUi(()->app.floating && app.link==link && landscapeFit(bar),"landscape call controls should float at the edge");
+        awaitRotationFocus();
         waitForIdleSync();
         takePreview("call");
         runOnMainSync(()->app.bars(true,false));
@@ -518,15 +581,7 @@ public final class LoginInstrument extends Instrumentation {
             && !app.bottom.isShown() && app.talk.getWidth()>0,"landscape controls");
         awaitUi(()->landscapeFit(app.talk),"landscape microphone must float without reserving a row");
         waitForIdleSync();
-        // The new layout can appear before the rotation animation briefly drops
-        // focus. A real press would be cancelled during that transition.
-        long[] focusedSince={0};
-        awaitUi(()->{
-            long now=android.os.SystemClock.uptimeMillis();
-            if(!app.hasWindowFocus() || !app.foreground)focusedSince[0]=0;
-            else if(focusedSince[0]==0)focusedSince[0]=now;
-            return focusedSince[0]!=0 && now-focusedSince[0]>=600;
-        },"rotation not settled");
+        awaitRotationFocus();
         final int videoHeight=app.surface.getHeight();
         runOnMainSync(()->{
             app.heldPress=17;
@@ -614,13 +669,13 @@ public final class LoginInstrument extends Instrumentation {
             app=(MainActivity)startActivitySync(start);
             if(desktopText){
                 verifyDesktopText();
-                result.putString("desktopText","PASS direct click, keyboard, focus, single-line insert, trackpad, voice exclusion and disconnect");
+                result.putString("desktopText","PASS scroll, manual draft, reselect, rejected and confirmed insert, trackpad, voice exclusion and disconnect");
                 finish(Activity.RESULT_OK,result);
                 return;
             }
             if(duplex){
                 verifyDuplex();
-                result.putString("duplex","PASS two-way audio, rotate, mute, resume, space, pointer, stop, reconnect, disconnect");
+                result.putString("duplex","PASS two-way audio, rotate, mute, resume, space, vertical scroll, pointer, stop, reconnect, disconnect");
                 finish(Activity.RESULT_OK,result);
                 return;
             }

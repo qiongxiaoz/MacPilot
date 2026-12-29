@@ -2,11 +2,14 @@ package io.github.kisara115522.diverelay;
 
 /** A single direct or relative stroke in visible video pixels. Times use monotonic uptime. */
 final class Trackpad {
-    interface Sink {boolean send(String action,double x,double y);}
+    interface Sink {
+        boolean send(String action,double x,double y,double scrollPixels);
+        default boolean send(String action,double x,double y){return send(action,x,y,0);}
+    }
     private final Sink output;
     private final double slop, density;
     private final long holdDelay;
-    private double width,height,lastX,lastY;
+    private double width,height,lastX,lastY,scrollPixels;
     private double x=.5,y=.5;
     private long started,lastSample,lastMove=-1000;
     private boolean direct=true,touching,moving,dragging,pending;
@@ -54,8 +57,19 @@ final class Trackpad {
         double dx=px-lastX,dy=py-lastY;
         double distance=Math.hypot(dx,dy);
         if(direct && !dragging) {
-            // A swipe or the first half of a pinch must not move or click the Mac cursor.
-            if(!inside(px,py) || distance>slop)cancel();
+            if(!inside(px,py)){cancel();return;}
+            // Lock the axis once. Keep x/y anchored in the pane touched on DOWN.
+            if(!moving){
+                if(distance<=slop)return;
+                if(Math.abs(dy)<=Math.abs(dx)){cancel();return;}
+                moving=true;
+                dy-=Math.copySign(slop,dy);
+            }
+            scrollPixels+=dy;
+            lastY=py;
+            lastSample=now;
+            pending=Math.abs(scrollPixels)>=1;
+            if(pending)pulse(now);
             return;
         }
         if(distance==0 || (!moving && !dragging && distance<=slop))return;
@@ -90,6 +104,10 @@ final class Trackpad {
         if(touching && !moving && !dragging) {
             dragging=output.send("down",x,y);
             if(!dragging)touching=false;
+        } else if(direct && !dragging) {
+            pending=false;
+            if(!output.send("scroll",x,y,scrollPixels))cancel();
+            scrollPixels=0;
         } else {
             pending=false;
             if(!output.send(dragging?"drag":"move",x,y))cancel();
@@ -113,5 +131,6 @@ final class Trackpad {
     void cancel() {
         if(dragging)output.send("cancel",x,y);
         touching=moving=dragging=pending=false;
+        scrollPixels=0;
     }
 }

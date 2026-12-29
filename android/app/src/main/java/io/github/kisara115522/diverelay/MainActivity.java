@@ -917,7 +917,7 @@ public final class MainActivity extends Activity {
         var o=new FrameLayout.LayoutParams(WRAP,dp(46),Gravity.BOTTOM|Gravity.END);
         root.addView(operate,o);
         touchMode=button("",false,v->{
-            desktopText.close();
+            desktopText.cancelProbe();
             directTouch=!directTouch;
             pointer.setDirect(directTouch);
             styleTouchMode();
@@ -1237,7 +1237,7 @@ public final class MainActivity extends Activity {
         touchMode.setContentDescription(directTouch?tr("直触，点按切换到触控板"):tr("触控板，点按切换到直触"));
     }
     private String touchHint(){
-        return directTouch?tr("轻点直接点击，长按拖动，双指缩放或平移。"):
+        return directTouch?tr("单指上下滑动可滚动页面，长按可拖动，双指可缩放或平移。"):
             tr("单指移动指针，轻触单击，长按拖拽。双指缩放或平移。");
     }
     void setControl(boolean enabled){
@@ -1524,7 +1524,7 @@ public final class MainActivity extends Activity {
             handleSpaceSwipe(e);
             int action=e.getActionMasked();
             if(action==MotionEvent.ACTION_DOWN){
-                desktopText.close();
+                desktopText.cancelProbe();
                 cropGesture=false;
             }
             if(!controlling && !cropGesture && action==MotionEvent.ACTION_POINTER_DOWN && floating && fillDesktop){

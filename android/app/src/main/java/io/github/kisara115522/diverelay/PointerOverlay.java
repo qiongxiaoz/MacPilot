@@ -36,10 +36,21 @@ final class PointerOverlay extends View {
         pad.setDirect(direct);
     }
 
-    private boolean send(String action,double x,double y){
+    private boolean send(String action,double x,double y,double scrollPixels){
         Link link=app.link;
         if(link==null || image==null)return false;
         double fx=image.frameX(x),fy=image.frameY(y);
+        if("scroll".equals(action)){
+            tapUntil=0;
+            app.desktopText.cancelProbe();
+            if(!link.canScroll()){
+                if(link.canPoint())app.toast(Language.tr("请更新 Mac 主机以使用上下滚动。"));
+                return false;
+            }
+            // Local fill may hide part of the frame. Measure against its full height.
+            double dy=Math.max(-.25,Math.min(.25,scrollPixels/image.height));
+            return link.pointer(action,fx,fy,dy);
+        }
         if(!pad.direct() || !"click".equals(action))return link.pointer(action,fx,fy);
         if(!app.desktopClick(link,fx,fy))return false;
         tapUntil=SystemClock.uptimeMillis()+180;

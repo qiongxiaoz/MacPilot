@@ -141,7 +141,7 @@ async def socket(request):
     pointer.clear()
     if auth.scenario in ("P","B","T"):
         session.click = lambda x, y: pointer.update(action="click", x=x, y=y)
-        session.pointer = lambda action, x, y: pointer.update(action=action, x=x, y=y)
+        session.pointer = lambda action, x, y, dy=0: pointer.update(action=action, x=x, y=y, dy=dy)
     if auth.scenario in ("B","T"):
         session.voice.mode = "mobile"  # Meter sink constructed above, with no hardware stream.
         request.app["duplex"]["meter"] = session.voice
@@ -150,11 +150,19 @@ async def socket(request):
         session.duplex = SilentDuplex(host, session, accepted[0])
         session.duplex.installed = True
         if auth.scenario == "T":
+            first_manual = True
+            inserted = 0
+
             def simulate_text(event, **fields):
+                nonlocal first_manual, inserted
                 # Check only the known synthetic phrase. Never persist or echo input.
                 ok = fields["action"] == "focus" or fields.get("text") == "你好 Mac 👋"
+                if fields["action"] == "focus" and not fields["auto"] and first_manual:
+                    # No editable element under the first manual request.
+                    first_manual = ok = False
                 if ok and fields["action"] == "insert":
-                    pointer.update(action="insert")
+                    inserted += 1
+                    pointer.update(action="insert", count=inserted)
                 session.desktop_text.finish(fields["request"], ok)
 
             host.text_handler = simulate_text

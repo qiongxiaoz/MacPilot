@@ -69,12 +69,14 @@ class DesktopText:
         self.last_beacon = beacon
         fields = {}
         if action == "focus":
-            if (type(auto) is not bool or (auto and not clicked) or now - self.last_focus < .12
+            general = message.get("general", False)
+            if (type(auto) is not bool or type(general) is not bool or (auto and not clicked) or now - self.last_focus < .12
                     or "token" in message or "text" in message):
                 return self._reply(seq)
             self.last_focus = now
             token = secrets.token_hex(16)
             fields["auto"] = auto
+            fields["general"] = general
         elif action == "insert":
             if (not token or now >= self.expires or token != message.get("token")
                     or not valid_text(message.get("text"))):

@@ -89,6 +89,18 @@ class DesktopTextTests(unittest.IsolatedAsyncioTestCase):
                       "\x80", "\x9f", "\u2028", "\u2029", "\udbff", "\udfff"):
             self.assertFalse(valid_text(value))
 
+    async def test_general_input_requires_explicit_client_support(self):
+        self.focus()
+        self.assertFalse(self.emit.call_args.kwargs.get("general", False))
+        self.text.last_focus = 0
+        self.request("focus", general=True)
+        self.assertTrue(self.emit.call_args.kwargs["general"])
+        self.text.finish(self.emit.call_args.kwargs["request"], True)
+        self.assertTrue(self.reply()["ok"])
+        self.text.last_focus = 0
+        self.request("focus", general="true")
+        self.failed()
+
     async def test_manual_focus_and_fail_closed_on_invalid_insert(self):
         token = self.focus()
         self.request("insert", token=token, text="submit\n")
@@ -108,6 +120,14 @@ class DesktopTextTests(unittest.IsolatedAsyncioTestCase):
             self.request("insert", token=token, text="stale connection")
             self.failed()
         self.emit.assert_called_once()
+
+    async def test_scroll_cancels_text_target(self):
+        token = self.focus()
+        self.send("pointer", action="scroll", x=.5, y=.4, dy=-.1)
+        self.request("insert", token=token, text="stale")
+        self.failed()
+        self.request("focus", auto=True)
+        self.failed()
 
     async def test_wrong_token_and_stalled_frame_deny_insert(self):
         self.focus()

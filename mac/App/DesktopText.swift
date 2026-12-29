@@ -2,10 +2,26 @@ import AppKit
 import ApplicationServices
 import Security
 
-/// One confirmed insertion into the focused Codex editor. The host owns
+/// One confirmed insertion into the focused editor. The host owns
 /// permission, device, request expiry and cancellation on session changes.
 @MainActor
 final class DesktopText {
+    struct Scope {
+        let codex: Bool
+        let otherApps: Bool
+
+        func permits(_ bundle: String) -> Bool {
+            switch bundle.lowercased() {
+            case "com.openai.codex": return codex
+            case "", "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
+                 "dev.warp.warp-stable", "net.kovidgoyal.kitty", "org.alacritty",
+                 "co.zeit.hyper", "com.github.wez.wezterm", "com.apple.loginwindow",
+                 "com.apple.securityagent", "com.apple.passwords": return false
+            default: return otherApps
+            }
+        }
+    }
+
     struct Focus: Equatable {
         let display: CGDirectDisplayID
         let pid: pid_t
@@ -34,13 +50,21 @@ final class DesktopText {
         self.write = write
     }
 
-    convenience init() {
-        self.init(resolve: Self.focused, write: Self.postText)
+    convenience init(scope: Scope) {
+        self.init(resolve: { Self.focused(on: $0, at: $1, scope: scope) },
+                  write: { Self.postText($0, $1, scope: scope) })
     }
 
-    // Chromium can accept AXSelectedText without changing the editor. Deliver
-    // one Unicode payload to the verified process, with no physical shortcut.
-    private static func postText(_ target: Focus, _ text: String) -> Bool {
+    private static func postText(_ target: Focus, _ text: String, scope: Scope) -> Bool {
+        // Address the original control directly. Never fall back to global keys
+        // or the clipboard if an application ignores an accessibility edit.
+        if NSRunningApplication(processIdentifier: target.pid)?.bundleIdentifier != "com.openai.codex" {
+            guard scope.otherApps, focused(on: target.display, at: nil, scope: scope) == target else { return false }
+            return AXUIElementSetAttributeValue(target.field, kAXSelectedTextAttribute as CFString,
+                                                text as CFString) == .success
+        }
+        // Codex can accept AXSelectedText without changing the editor. Deliver
+        // one Unicode payload to the verified process, with no physical shortcut.
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: 0xffff, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: 0xffff, keyDown: false) else { return false }
@@ -49,7 +73,7 @@ final class DesktopText {
             event.flags = []
             event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
         }
-        guard focused(on: target.display, at: nil) == target else { return false }
+        guard focused(on: target.display, at: nil, scope: scope) == target else { return false }
         down.postToPid(target.pid)
         up.postToPid(target.pid)
         return true
@@ -134,31 +158,42 @@ final class DesktopText {
                                kAXFocusedAttribute, kAXWindowAttribute, kAXPositionAttribute,
                                kAXSizeAttribute, kAXSelectedTextRangeAttribute]
 
-    static func caret(in values: [AnyObject], window: AXUIElement, bounds: CGRect, at point: CGPoint?) -> CFIndex? {
-        var error = AXError.success
+    static func caret(in values: [AnyObject], window: AXUIElement, bounds: CGRect, at point: CGPoint?,
+                      otherApp: Bool = false) -> CFIndex? {
+        var subrole = AXError.success, enabled = AXError.success
         var origin = CGPoint.zero, size = CGSize.zero, selection = CFRange()
-        // Chromium's editable fields report no subrole. Reject secure fields,
-        // search boxes, web-area wrappers and unknown or missing metadata.
+        // Ordinary Chromium fields report noValue for subrole. AppKit fields
+        // report attributeUnsupported. Explicit secure or unknown subroles fail.
         guard values.count == keys.count, let role = values[0] as? String,
               role == kAXTextAreaRole || role == kAXTextFieldRole,
-              decode(values[1], .axError, &error), error == .noValue,
-              values[2] as? Bool == true, values[3] as? Bool == true,
+              (decode(values[1], .axError, &subrole) && (subrole == .noValue || (otherApp && subrole == .attributeUnsupported))) ||
+                (otherApp && role == kAXTextFieldRole && values[1] as? String == kAXSearchFieldSubrole),
+              // A writable native NSTextView may omit AXEnabled. An explicit
+              // false or a failed query must still reject the edit.
+              values[2] as? Bool == true ||
+                (otherApp && role == kAXTextAreaRole && subrole == .attributeUnsupported &&
+                 decode(values[2], .axError, &enabled) && enabled == .attributeUnsupported),
+              values[3] as? Bool == true,
               CFEqual(values[4], window),
               decode(values[5], .cgPoint, &origin), decode(values[6], .cgSize, &size),
               size.width > 0, size.height > 0,
               decode(values[7], .cfRange, &selection), selection.location >= 0, selection.length == 0
               else { return nil }
         let frame = CGRect(origin: origin, size: size)
-        guard bounds.contains(frame), point.map(frame.contains) ?? true else { return nil }
+        // Allow a little padding around the already focused editor. Never
+        // move the click, search for a nearby field or change its selection.
+        let hit = frame.insetBy(dx: -6, dy: -6).intersection(bounds)
+        guard bounds.contains(frame), point.map(hit.contains) ?? true else { return nil }
         return selection.location
     }
 
-    private static func focused(on display: CGDirectDisplayID, at point: CGPoint?) -> Focus? {
+    private static func focused(on display: CGDirectDisplayID, at point: CGPoint?, scope: Scope) -> Focus? {
         let modifiers: CGEventFlags = [.maskShift, .maskCommand, .maskAlternate, .maskControl, .maskSecondaryFn]
         guard AXIsProcessTrusted(), CGDisplayIsActive(display) != 0,
               CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty,
               let app = NSWorkspace.shared.frontmostApplication, app.isActive,
-              app.bundleIdentifier == "com.openai.codex", signed(app.processIdentifier) else { return nil }
+              let bundle = app.bundleIdentifier, scope.permits(bundle),
+              bundle.lowercased() != "com.openai.codex" || signed(app.processIdentifier) else { return nil }
         let pid = app.processIdentifier
         let root = AXUIElementCreateApplication(pid)
         var owner: pid_t = 0
@@ -175,7 +210,8 @@ final class DesktopText {
               settable.boolValue,
               AXUIElementCopyMultipleAttributeValues(field, keys as CFArray, [], &info) == .success,
               let values = info as? [AnyObject],
-              let position = caret(in: values, window: window, bounds: CGDisplayBounds(display), at: point),
+              let position = caret(in: values, window: window, bounds: CGDisplayBounds(display), at: point,
+                                   otherApp: bundle.lowercased() != "com.openai.codex"),
               app.isActive, !app.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty else { return nil }
         return Focus(display: display, pid: pid, window: window, field: field, caret: position)

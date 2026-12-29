@@ -9,8 +9,8 @@ android {
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
         testInstrumentationRunner "io.github.kisara115522.diverelay.LoginInstrument"
         targetSdk 36
-        versionCode 31
-        versionName '0.6.18'
+        versionCode 33
+        versionName '0.6.20'
     }
     sourceSets.main.assets.srcDir("build/generated/loginAssets")
     sourceSets.main.assets.srcDir("build/generated/voiceAssets")

@@ -435,8 +435,10 @@ struct Dashboard:View {
         Toggle(tr("允许已配对手机操控鼠标（需要辅助功能）"),isOn:$model.allowClicks)
         Toggle(tr("允许已配对手机向 Codex 输入文字"),isOn:$model.allowDesktopText)
             .disabled(!model.allowClicks)
-        if model.allowDesktopText {
-            Text(tr("仅在远程桌面中填入单行文字，需在 Codex 手动发送。语音期间暂停，退出 MacPilot 后关闭。"))
+        Toggle(tr("允许已配对手机向其他应用输入文字"),isOn:$model.allowOtherText)
+            .disabled(!model.allowClicks)
+        if model.allowDesktopText || model.allowOtherText {
+            Text(tr("仅向当前可验证的输入框填入单行文字，需手动发送。请勿输入敏感信息。语音期间暂停，退出 MacPilot 后关闭。"))
                 .font(.caption).foregroundStyle(secondary).fixedSize(horizontal:false,vertical:true)
         }
         Toggle(tr("允许已配对手机切换桌面和全屏应用"),isOn:$model.allowSpaces)

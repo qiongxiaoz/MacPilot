@@ -85,22 +85,24 @@ final class HostModel: ObservableObject {
     @Published var allowPilot=false {didSet { defaults.set(allowPilot,forKey:"allowPilot") }}
     @Published var allowClicks=false {
         didSet {
-            if !allowClicks {pointer.cancel();allowDesktopText=false}
+            if !allowClicks {pointer.cancel();allowDesktopText=false;allowOtherText=false}
             defaults.set(allowClicks,forKey:"allowClicks")
             if online && !toolsOnly { send(allowClicks ? "clicks-on":"clicks-off") }
         }
     }
-    @Published var allowDesktopText=false {
-        didSet {
-            clearDesktopText()
-            if online && !toolsOnly {send(allowClicks && allowDesktopText ? "text-on":"text-off")}
-        }
+    @Published var allowDesktopText=false {didSet {syncText()}}
+    @Published var allowOtherText=false {didSet {syncText()}}
+    private var textEnabled:Bool {allowClicks && (allowDesktopText || allowOtherText)}
+    private func syncText() {
+        clearDesktopText()
+        if online && !toolsOnly {send(textEnabled ? "text-on":"text-off")}
     }
-    private let desktopText=DesktopText()
+    private var desktopText:DesktopText?
     private var textTarget:(token:String, device:String, until:TimeInterval)?
     private var textClick:(point:CGPoint, time:TimeInterval)?
     private func clearDesktopText() {
-        desktopText.clear()
+        desktopText?.clear()
+        desktopText=nil
         textTarget=nil
         textClick=nil
     }
@@ -115,7 +117,7 @@ final class HostModel: ObservableObject {
             }
         }
         let now=ProcessInfo.processInfo.systemUptime
-        guard allowDesktopText, allowClicks, online, desktopInputAvailable, !speaking, !duplexActive,
+        guard textEnabled, online, desktopInputAvailable, !speaking, !duplexActive,
               !pointer.dragging, message["device"] as? String == active,
               let timestamp=message["timestamp"] as? Double,
               (0...0.35).contains(Date().timeIntervalSince1970-timestamp),
@@ -130,11 +132,15 @@ final class HostModel: ObservableObject {
                 guard let click, now-click.time < 0.8 else {reply(false);return}
                 point=click.point
             }
-            guard desktopText.remember(on:sharedDisplay, at:point) else {reply(false);return}
+            // An older client labels its editor as Codex-only.
+            let general=allowOtherText && message["general"] as? Bool == true
+            let editor=DesktopText(scope:.init(codex:allowDesktopText,otherApps:general))
+            guard editor.remember(on:sharedDisplay, at:point) else {reply(false);return}
+            desktopText=editor
             textTarget=(token,active,now+180)
             reply(true)
         } else {
-            guard action=="insert", let target=textTarget, target.token==token,
+            guard action=="insert", let desktopText, let target=textTarget, target.token==token,
                   target.device==active, now<target.until, let text=message["text"] as? String else {
                 clearDesktopText()
                 reply(false)
@@ -483,7 +489,7 @@ final class HostModel: ObservableObject {
             if allowCodex { syncCodex() }
             if allowFiles { send("files-on") }
             if allowClicks && !toolsOnly { send("clicks-on") }
-            if allowClicks && allowDesktopText && !toolsOnly { send("text-on") }
+            if textEnabled && !toolsOnly { send("text-on") }
             syncSpaces()
             defaults.set(true,forKey:"resume")
             locked=m["locked"] as? Bool ?? true
@@ -540,9 +546,9 @@ final class HostModel: ObservableObject {
                 pointer.cancel()
                 return
             }
-            if !pointer.send(action,on:sharedDisplay,x:x,y:y) {
+            if !pointer.send(action,on:sharedDisplay,x:x,y:y,dy:m["dy"] as? Double) {
                 error=tr("无法操控桌面，请检查显示器和辅助功能授权。")
-            } else if action == .click, allowDesktopText, !speaking, !duplexActive,
+            } else if action == .click, textEnabled, !speaking, !duplexActive,
                       let point=DesktopPointer.point(in:CGDisplayBounds(sharedDisplay),x:x,y:y) {
                 textClick=(point,ProcessInfo.processInfo.systemUptime)
             }

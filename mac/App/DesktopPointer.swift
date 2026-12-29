@@ -6,7 +6,7 @@ import Dispatch
 /// press so cancellation also works if a later event cannot be constructed.
 @MainActor
 final class DesktopPointer {
-    enum Action:String {case move, click, down, drag, up, cancel}
+    enum Action:String {case move, click, down, drag, up, cancel, scroll}
 
     private let post:(CGEvent)->Void
     private var release:CGEvent?
@@ -40,7 +40,13 @@ final class DesktopPointer {
         post(up)
     }
 
-    func send(_ action:Action, at point:CGPoint) -> Bool {
+    static func scrollPixels(dy:Double, height:Double) -> Int32? {
+        guard dy != 0, abs(dy) <= 0.25, height.isFinite, height > 0 else {return nil}
+        let amount=Int32(min(512,max(1,(abs(dy)*height).rounded())))
+        return dy < 0 ? -amount : amount
+    }
+
+    func send(_ action:Action, at point:CGPoint, scrollPixels:Int32=0) -> Bool {
         func event(_ kind:CGEventType)->CGEvent? {
             let e=CGEvent(mouseEventSource:nil,mouseType:kind,mouseCursorPosition:point,mouseButton:.left)
             e?.flags=[]
@@ -48,6 +54,13 @@ final class DesktopPointer {
         }
 
         switch action {
+        case .scroll:
+            guard !dragging, scrollPixels != 0, (-512...512).contains(scrollPixels),
+                  let wheel=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,
+                                    wheel1:scrollPixels,wheel2:0,wheel3:0) else {return false}
+            wheel.flags=[]
+            wheel.location=point
+            post(wheel)
         case .move:
             guard !dragging else {return true}
             guard let move=event(.mouseMoved) else {return false}

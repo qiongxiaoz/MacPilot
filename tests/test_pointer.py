@@ -36,6 +36,51 @@ class PointerTests(unittest.IsolatedAsyncioTestCase):
         self.send("up")
         self.assertEqual(self.events, [("move", .50, .75), ("click", .50, .75)])
 
+    def test_vertical_scroll_anchor_zoom_rate_and_drag(self):
+        self.session.video.rect = (.625, .50, 2.)
+        self.send("scroll", .25, .75, dy=-.25)
+        self.send("scroll", dy=.2)  # too soon
+        self.now += .02
+        self.send("scroll", .25, .75, dy=.125)
+        self.send("down")
+        self.now += .02
+        self.send("scroll", dy=.2)
+        self.assertEqual(self.events, [("scroll", .5, .625, -.125), ("scroll", .5, .625, .0625),
+                                       ("down", .625, .5)])
+
+    def test_invalid_stale_and_blocked_scroll(self):
+        for dy in [None, "0.1", [], True, False, 0, .251, -.251, float("nan"), float("inf")]:
+            self.send("scroll", dy=dy)
+        self.send("scroll")
+        self.send("scroll", x=-.1, dy=.1)
+        self.send("scroll", beacon=0, dy=.1)
+        self.send("scroll", dy=.1, type="click", x=2)
+        self.session.acked = 0
+        self.send("scroll", dy=.1)
+        self.session.acked = 1
+        self.send("talk", type="down", press=1)
+        self.send("scroll", dy=.1)
+        self.session.voice.mute()
+        self.now += .4
+        self.send("scroll", dy=.1)
+        self.assertEqual(self.events, [])
+
+    @patch("desktop.emit")
+    def test_scroll_only_on_authorized_native_pointer(self, emit):
+        host = Host("", types.SimpleNamespace(state_dir=None), lock_probe=lambda: False)
+        self.addCleanup(host.auth.devices.db.close)
+        host.session, host.device = self.session, b"paired"
+        host.auth.devices.remember(host.device)
+        enable_pointer(host, True)
+        self.send("scroll", .8, .5, dy=-.125)
+        self.assertEqual(emit.call_args.args, ("pointer",))
+        self.assertEqual(emit.call_args.kwargs["action"], "scroll")
+        self.assertEqual(emit.call_args.kwargs["dy"], -.125)
+        self.now += .02
+        enable_pointer(host, False)
+        self.send("scroll", dy=.125)
+        self.assertEqual(emit.call_count, 1)
+
     def test_drag_renewal_and_terminal_position(self):
         self.send("down")
         for i in range(1, 9):
@@ -174,5 +219,5 @@ class PointerTests(unittest.IsolatedAsyncioTestCase):
             self.session.end()
         self.session.send = tick
         await self.session.monitor()
-        self.assertTrue(ticks[0]["pointer"] and ticks[0]["clicks"])
+        self.assertTrue(ticks[0]["pointer"] and ticks[0]["clicks"] and ticks[0]["scroll"])
         self.assertEqual([e[0] for e in self.events], ["down", "cancel"])

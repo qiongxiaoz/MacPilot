@@ -61,15 +61,16 @@ class Actions:
 
 
 def enable_pointer(host, enabled):
-    def pointer(action, x, y):
+    def pointer(action, x, y, dy=None):
         if not host.device:
             return
         # The native host must still lift a held button on lock or revocation.
         if action != "cancel" and (voice_blocks_input(host) or host.check_lock(force=True)
                                    or not host.auth.devices.known(host.device)):
             return
+        delta = {"dy": dy} if action == "scroll" else {}
         emit("pointer", action=action, device=host.auth.devices.fingerprint(host.device),
-             x=x, y=y, timestamp=time.time())
+             x=x, y=y, timestamp=time.time(), **delta)
 
     if host.session:
         host.session.cancel_drag()
