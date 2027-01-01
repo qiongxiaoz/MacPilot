@@ -376,7 +376,8 @@ public final class MainActivity extends Activity {
             String guidance=Boolean.FALSE.equals(screenSharing) ?
                 tr("未检测到系统屏幕共享。请先在 Mac 上开启，仅允许自己的账户。") :
                 screenSharing==null ? tr("请点「检查并重连」，重新获取 Mac 状态。") :
-                directLogin && verifiedOrigin!=null ? tr("先用手机指纹验证，再输入 Mac 账户密码。密码不会保存。") :
+                directLogin && verifiedOrigin!=null ? (LoginVault.hasSaved(this) ?
+                    tr("验证指纹后将使用本机保存的登录信息。") : tr("先验证手机指纹，再登录 Mac。默认不保存账号和密码。")) :
                 !directLogin && !Boolean.TRUE.equals(tailnet) ? tr("请在 Mac 上为这部手机开启公网直连和锁屏登录，再点「检查并重连」。") :
                 verifiedOrigin==null ? tr("登录会话已结束。请点「检查并重连」确认 Mac 当前状态。") :
                 verifiedPeer==null || verifiedPeer.isEmpty() ? tr("请更新 Mac 主机并确认 Tailscale 已连接，再点「检查并重连」。") :
@@ -517,33 +518,36 @@ public final class MainActivity extends Activity {
         if(!canSignIn()){requestLogin();return;}
         String origin=verifiedOrigin;
         boolean direct=directLogin;
+        // With a saved account, BiometricPrompt itself confirms the target Mac.
+        if(direct && LoginVault.hasSaved(this)){startLogin(origin,true);return;}
         new android.app.AlertDialog.Builder(this)
             .setTitle(tr("连接 Mac 屏幕共享"))
-            .setMessage(direct ? java.net.URI.create(origin).getHost()+tr("\n\n请确认这是你配对的 Mac。指纹验证后，在加密直连中输入 Mac 账户密码。密码仅本次使用，解锁后自动切回高清。断开或切到后台可能使 Mac 重新锁屏。") :
+            .setMessage(direct ? java.net.URI.create(origin).getHost()+tr("\n\n请确认这是你配对的 Mac。指纹验证后通过加密直连登录。默认不保存账号和密码。解锁后自动恢复高清，断开或切到后台可能使 Mac 重新锁屏。") :
                 RemoteLogin.host(origin,true)+tr("\n\n请确认这是你自己的 Mac。登录组件通过 Tailscale 直连此主机，仅本次使用密码。解锁后自动切回高清。断开或切到后台可能使 Mac 重新锁屏。"))
-            .setPositiveButton(tr("继续"),(d,i)->{
-                if(!canSignIn() || !origin.equals(verifiedOrigin) || direct!=directLogin || desktop!=null || connecting || link!=null){
-                    problem(tr("状态已变化，请重新检查 Mac"),"login");return;
-                }
-                try{
-                    desktop=new MacLoginDialog(this,origin,verifiedPeer,direct,new MacLoginDialog.Events(){
-                        public void checkDesktop(){
-                            if(!foreground || !origin.equals(Pairing.saved(MainActivity.this))) {
-                                endLogin();return;
-                            }
-                            cancelRetry();checkOnce=true;
-                            connect(null);
-                        }
-                        public void ended(String reason){
-                            desktop=null;verifiedOrigin=verifiedPeer=null;cancelRetry();
-                            if(link!=null)link.fail(reason);
-                            else showHome(reason);
-                        }
-                    });
-                    desktop.open();
-                }catch(RuntimeException e){endLogin();problem(tr("登录组件不可用，请更新 Android System WebView 或使用其他查看器。"),"login");}
-            })
+            .setPositiveButton(tr("继续"),(d,i)->startLogin(origin,direct))
             .setNegativeButton(tr("取消"),null).show();
+    }
+    private void startLogin(String origin,boolean direct){
+        if(!canSignIn() || !origin.equals(verifiedOrigin) || direct!=directLogin || desktop!=null || connecting || link!=null){
+            problem(tr("状态已变化，请重新检查 Mac"),"login");return;
+        }
+        try{
+            desktop=new MacLoginDialog(this,origin,verifiedPeer,direct,new MacLoginDialog.Events(){
+                public void checkDesktop(){
+                    if(!foreground || !origin.equals(Pairing.saved(MainActivity.this))) {
+                        endLogin();return;
+                    }
+                    cancelRetry();checkOnce=true;
+                    connect(null);
+                }
+                public void ended(String reason){
+                    desktop=null;verifiedOrigin=verifiedPeer=null;cancelRetry();
+                    if(link!=null)link.fail(reason);
+                    else showHome(reason);
+                }
+            });
+            desktop.open();
+        }catch(RuntimeException e){endLogin();problem(tr("登录组件不可用，请更新 Android System WebView 或使用其他查看器。"),"login");}
     }
     void endLogin(){
         if(desktop!=null){desktop.close();desktop=null;verifiedOrigin=verifiedPeer=null;}
@@ -614,12 +618,20 @@ public final class MainActivity extends Activity {
     void manage(){
         cancelRetry();
         endLogin();
+        var items=new java.util.ArrayList<>(java.util.Arrays.asList(tr("扫描新配对码"),tr("从相册识别"),tr("粘贴新配对链接"),tr("忘记此 Mac"),tr("手动输入配对链接")));
+        if(LoginVault.hasSaved(this))items.add(tr("清除已存登录信息"));
         new android.app.AlertDialog.Builder(this).setTitle(tr("管理配对"))
-            .setItems(new String[]{tr("扫描新配对码"),tr("从相册识别"),tr("粘贴新配对链接"),tr("忘记此 Mac"),tr("手动输入配对链接")},(d,i)->{
+            .setItems(items.toArray(new String[0]),(d,i)->{
                 if(i==0)scan();
                 if(i==1)pickImage();
                 if(i==2)pasteLink();
                 if(i==4)manualLink();
+                if(i==5)new android.app.AlertDialog.Builder(this)
+                    .setTitle(tr("清除已存登录信息"))
+                    .setMessage(tr("从这部手机删除 Mac 账号和密码，保留配对和授权。"))
+                    .setPositiveButton(tr("清除"),(dialog,k)->showHome(LoginVault.clear(this) ?
+                            tr("已清除本机登录信息") : tr("清除失败，请重试。")))
+                    .setNegativeButton(tr("取消"),null).show();
                 if(i==3)new android.app.AlertDialog.Builder(this)
                     .setMessage(tr("忘记后，需要在电脑旁重新扫码。"))
                     .setPositiveButton(tr("忘记"),(dialog,k)->{Pairing.forget(this);loginReturn.cancel();lockNotice=false;screenSharing=null;tailnet=null;showHome(tr("已忘记 Mac"));})

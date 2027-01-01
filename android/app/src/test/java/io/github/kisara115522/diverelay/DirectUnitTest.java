@@ -18,6 +18,7 @@ public final class DirectUnitTest {
     @Test public void channels() throws Exception { DirectChannelsTest.main(new String[0]); }
     @Test public void login() { DirectLoginTest.main(new String[0]); }
     @Test public void loginProof() throws Exception { LoginProofTest.main(new String[0]); }
+    @Test public void loginMemory() throws Exception { LoginMemoryTest.main(new String[0]); }
     @Test public void lockedStreamToLoginToHD() throws Exception {
         Fake first=new Fake();
         DirectChannels locked=new DirectChannels(first);

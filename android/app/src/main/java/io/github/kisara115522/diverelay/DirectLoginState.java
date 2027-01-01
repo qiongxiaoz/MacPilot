@@ -9,6 +9,8 @@ final class DirectLoginState {
     private boolean reading,retried;
     static final long WAKE_INTERVAL_MS=5500;
     private boolean wakeOffered,authenticated;
+    private boolean memoryStarted;
+    private byte[] pendingMemory;
     private long nextWake;
 
     private void require(boolean ok){
@@ -50,15 +52,30 @@ final class DirectLoginState {
         }
         if(phase==Phase.HD)require(!locked);
         if(interactive() && !locked){
+            pendingMemory=null;
             phase=Phase.HD;
             return Event.HANDOFF;
         }
         return Event.STATUS;
     }
     boolean interactive(){return phase==Phase.VIEWER;}
-    void accountReady(){
+    // The phone has signed a fresh challenge and the paired Mac has accepted
+    // the proof for this locked session. Never unlock the vault on discovery.
+    void beginMemory(){
+        require(interactive() && !authenticated && !memoryStarted);
+        memoryStarted=true;
+    }
+    void stageMemory(byte[] sealed){
+        require(interactive() && memoryStarted && !authenticated && pendingMemory==null
+                && sealed!=null && (sealed.length==256 || sealed.length==0));
+        pendingMemory=sealed; // empty means forget on a successful manual sign-in
+    }
+    byte[] accountReady(){
         require(interactive() && !authenticated);
         authenticated=true;
+        byte[] accepted=pendingMemory;
+        pendingMemory=null;
+        return accepted;
     }
     boolean canWake(){return interactive() && wakeOffered && authenticated;}
     boolean wake(long now){
@@ -74,5 +91,5 @@ final class DirectLoginState {
         require(interactive() && reading && size>0 && size<=65536);
         reading=false;
     }
-    void close(){phase=Phase.CLOSED;}
+    void close(){pendingMemory=null;phase=Phase.CLOSED;}
 }

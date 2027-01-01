@@ -130,6 +130,11 @@ final class MacLoginDialog {
 
     private void event(String message) {
         if(closed || direct && (checking || playing))return;
+        if(direct && login!=null && (message.startsWith("remember:") ||
+                message.equals("forgetMemory") || message.equals("rejectMemory"))){
+            login.memoryEvent(message);
+            return;
+        }
         if(message.startsWith("data:")){
             if(direct){
                 if(login==null)end(tr("登录组件异常"));
@@ -164,7 +169,7 @@ final class MacLoginDialog {
                     login.accountReady();
                     if(closed)return;
                     status.setTextSize(14);
-                    status.setText(tr("点系统密码框，输入后按回车"));
+                    status.setText(tr("如需解锁，请先点中 Mac 密码框"));
                     if(login.canWake())loginHint.setText(tr("「点亮屏幕」会点亮 Mac 本机显示器"));
                 }else{
                     status.setText(tr("解锁后自动切回高清"));

@@ -4,6 +4,8 @@ import static io.github.kisara115522.diverelay.Language.tr;
 
 import android.os.Handler;
 import android.os.Looper;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import okhttp3.Response;
 import okhttp3.WebSocket;
@@ -21,6 +23,9 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
     private final Runnable handoff;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final DirectLoginState gate=new DirectLoginState();
+    private static final ExecutorService credentials=Executors.newSingleThreadExecutor();
+    private LoginVault vault;
+    private boolean automatic;
     private final Runnable timeout=this::lost;
     private Runnable cancelPrompt;
     private boolean closed;
@@ -52,6 +57,7 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
     @Override public void close(){
         if(closed)return;
         closed=true;
+        vault=null;
         gate.close();
         main.removeCallbacksAndMessages(null);
         socket.cancel();
@@ -120,7 +126,7 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
                         if(msg.optJSONArray("displays")!=null)view.put("displays",msg.getJSONArray("displays"));
                         if(msg.optJSONArray("pixelDisplays")!=null)view.put("pixelDisplays",msg.getJSONArray("pixelDisplays"));
                         deliver.accept("status:"+view);
-                        if(event==DirectLoginState.Event.OPEN)deliver.accept("open");
+                        if(event==DirectLoginState.Event.OPEN)openViewer();
                     }
                     default -> lost();
                 }
@@ -128,9 +134,73 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
         });
     }
 
+    private void openViewer(){
+        if(android.os.Build.VERSION.SDK_INT<30){deliver.accept("open");return;}
+        gate.beginMemory();
+        // Do not wait for disk or AndroidKeyStore on the heartbeat thread.
+        credentials.execute(()->{
+            try {
+                LoginVault store=new LoginVault(pair);
+                LoginEnvelope saved=store.read();
+                main.post(()->{
+                    if(!active() || !gate.interactive())return;
+                    try {
+                        vault=store;
+                        automatic=saved!=null && !saved.password.isEmpty();
+                        var values=new JSONObject().put("account",saved==null?"":saved.account)
+                                .put("password",saved==null?"":saved.password);
+                        deliver.accept("memory:"+values);
+                        deliver.accept("open");
+                    }catch(Exception invalid){lost();}
+                });
+            }catch(Exception unavailable){
+                // Never fall back to a device PIN, plaintext or a different Mac.
+                main.post(()->{
+                    if(!active() || !gate.interactive())return;
+                    app.toast(tr("本机登录记忆不可用，请手动输入。"));
+                    deliver.accept("open");
+                });
+            }
+        });
+    }
+
+    // Only the bundled viewer can request a save. Nothing in this message is
+    // written to the WebSocket. Retain ciphertext until ARD accepts the account.
+    void memoryEvent(String message){
+        if(!active())return;
+        if(vault==null || !gate.interactive() || message.length()>1024){lost();return;}
+        try {
+            if(automatic && message.equals("rejectMemory")){
+                LoginVault.remove(app,pair.alias);
+                fail(tr("已存登录信息未通过验证，请重新手动登录。"));
+            }else if(!automatic && message.equals("forgetMemory")){
+                gate.stageMemory(new byte[0]);
+            }else if(!automatic && message.startsWith("remember:")){
+                var values=new JSONObject(message.substring(9));
+                gate.stageMemory(vault.seal(values.getString("account"),values.getString("password")));
+            }else lost();
+        }catch(SecurityException invalid){lost();}
+        catch(Exception unavailable){app.toast(tr("未能保存登录信息，本次仍可登录。"));}
+    }
+
     void accountReady(){
         if(!active())return;
-        try {gate.accountReady();}
+        try {
+            byte[] encrypted=gate.accountReady();
+            LoginVault store=vault;
+            vault=null;
+            if(encrypted==null)return;
+            if(encrypted.length==0){
+                if(!LoginVault.remove(app,pair.alias))app.toast(tr("清除失败，请重试。"));
+                return;
+            }
+            credentials.execute(()->{
+                try {store.commit(encrypted);}
+                catch(Exception unavailable){
+                    main.post(()->{if(!closed && app.foreground)app.toast(tr("未能保存登录信息，本次仍可登录。"));});
+                }
+            });
+        }
         catch(SecurityException invalid){lost();}
     }
     boolean canWake(){return gate.canWake();}

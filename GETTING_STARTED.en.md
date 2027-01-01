@@ -128,7 +128,7 @@ Rotate your phone or use the rotation button. In landscape, the toolbars tuck aw
 
 1. Keep the Mac awake and the host running. Turn off Wi-Fi on Android and test **Connect Mac** over cellular.
 2. To sign in after the Mac locks, open **Remote Login → Open Sharing Settings** on the Mac. In **General → Sharing**, turn on [Screen Sharing](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac). Choose **Only these users** and add your Mac account. Limit access to trusted networks.
-3. When the Mac is locked, tap **Connect Mac**, then **Sign In to Mac** on Android. Verify the Mac. For direct internet access, complete biometric verification on the phone. Enter your Mac account and password and choose the current desktop. If a lock screen appears, finish signing in there. HD resumes automatically after unlock.
+3. When the Mac is locked, tap **Connect Mac**, then **Sign In to Mac** on Android. Verify the Mac. For direct internet access, complete biometric verification on the phone. On first sign-in, enter your Mac account and password and choose the current desktop. Supported phones running Android 11 or later can [save sign-in information locally for direct access](shared/login/README.md#saved-sign-in-on-android). If a lock screen appears, finish signing in there. HD resumes automatically after unlock.
 4. In Tailscale hostname mode, if the Mac asks for another sign-in method, use [another viewer](mac/README.md#use-another-viewer) and return to **Check & Reconnect**.
 
 <p align="center"><img src="assets/en/remote.png" width="410" alt="Remote Login tab on the Mac with Open Sharing Settings and Check Again"></p>

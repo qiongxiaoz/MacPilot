@@ -20,6 +20,10 @@ button{font-weight:600;cursor:pointer;user-select:none}
 button:active{opacity:.7}
 input{margin:6px 0 16px;outline-color:#83f1c6}
 label{font-size:14px;color:#c5d2d1}
+#memory{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 8px}
+#memory label{display:flex;align-items:center;gap:7px;min-height:42px;cursor:pointer}
+#memory input{height:19px;width:19px;min-height:0;margin:0;padding:0;accent-color:#83f1c6}
+#memory p{width:100%;font-size:13px;margin:-8px 0 6px}
 .primary{background:#83f1c6;color:#0b1613}
 #hint{color:#ffb39c;margin:0 0 8px}
 #desktop{position:fixed;inset:0;display:flex;flex-direction:column;background:#000}
@@ -33,6 +37,10 @@ label{font-size:14px;color:#c5d2d1}
 #keybox button{width:auto;font-size:14px;white-space:nowrap}
 #desktop.direct #bar{justify-content:flex-end;padding:4px 12px 0}
 #desktop.direct #bar button{font-size:13px;min-height:36px;padding:6px 12px;background:transparent;color:#b7cbc7}
+#unlock{display:flex;gap:10px;padding:8px 12px 4px;align-items:center;background:#0b1113}
+#unlock p{flex:1;min-width:0;margin:0;font-size:13px;color:#c8d8d5}
+#fillStored{width:auto;max-width:53%;min-height:54px;padding:10px 14px}
+#fillStored:disabled{background:#1d282b;color:#a6b9b6}
 #desktop.direct #keybox{padding:8px 12px max(10px,env(safe-area-inset-bottom));gap:8px;align-items:stretch}
 #desktop.direct #keybox>*{height:56px;border-radius:14px;font-size:16px}
 #desktop.direct #keys{flex:1;padding:0 12px;border:1px solid #49635e;caret-color:#83f1c6}
@@ -41,6 +49,8 @@ label{font-size:14px;color:#c5d2d1}
 #desktop.direct #enter{min-width:76px;background:#83f1c6;color:#0b1613}
 @media(max-height:340px){
   #desktop.direct #bar{display:none}
+  #unlock{padding:2px 8px}
+  #fillStored{min-height:46px}
   #desktop.direct #keybox{padding:4px 8px}
   #desktop.direct #keybox>*{height:46px}
 }
@@ -59,6 +69,11 @@ label{font-size:14px;color:#c5d2d1}
 <p>使用正在运行 Skydive 的本地 Mac 用户。凭据仅用于本次系统认证。</p>
 <label>Mac 账户名称<input id="account" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="63" enterkeyhint="next"></label>
 <label>登录密码<input id="pass" type="password" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="63" enterkeyhint="done"></label>
+<div id="memory" hidden>
+ <label><input id="rememberAccount" type="checkbox" autocomplete="off"><span>记住账号</span></label>
+ <label><input id="savePassword" type="checkbox" autocomplete="off"><span>保存密码</span></label>
+ <p>仅加密保存在这部手机。保存密码后，下次通过强生物识别即可登录屏幕共享。</p>
+</div>
 <p id="hint" aria-live="polite"></p>
 <button class="primary" id="submit">登录 Mac</button>
 </div>
@@ -70,6 +85,10 @@ label{font-size:14px;color:#c5d2d1}
   <button id="keyboard">键盘</button>
   <button id="scale">原尺寸</button>
   <button class="primary" id="resume">切回高清</button>
+ </div>
+ <div id="unlock" hidden>
+  <p id="fillHint">请点 Mac 密码框，确认光标位置后再填入。</p>
+  <button id="fillStored" class="primary" aria-describedby="fillHint" disabled>填入并回车</button>
  </div>
  <div id="keybox" hidden>
   <input id="keys" aria-label="向当前 Mac 登录窗口键入" type="password" placeholder="先轻点远端输入框" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">

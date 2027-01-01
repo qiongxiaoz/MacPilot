@@ -44,6 +44,7 @@ final class LanRefresh {
                         invalid(activity);
                         return;
                     }
+                    LoginVault.remove(activity,current.alias);
                     connect.run();
                 }).show();
         return true;

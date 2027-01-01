@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 
 /** Each login requires a new biometric authorization, independent of automatic resume. */
 final class FingerprintLogin extends BiometricPrompt.AuthenticationCallback {
-    private static String name(String alias){return alias+".login";}
+    static String name(String alias){return alias+".login";}
 
     static synchronized void forget(String alias){
         try {Pairing.keys().deleteEntry(name(alias));} catch(Exception ignored) {}
@@ -58,6 +58,7 @@ final class FingerprintLogin extends BiometricPrompt.AuthenticationCallback {
             signer.initSign((PrivateKey)Pairing.keys().getKey(name(pair.alias),null));
         } catch(KeyPermanentlyInvalidatedException invalid) {
             // New enrollments require a fresh LAN key and a new local grant by the Mac owner.
+            LoginVault.remove(pair.app,pair.alias);
             forget(pair.alias);
             throw invalid;
         }
@@ -98,7 +99,10 @@ final class FingerprintLogin extends BiometricPrompt.AuthenticationCallback {
             proof=new LoginProof(nonce,signer);
             var builder=new BiometricPrompt.Builder(app)
                 .setTitle(tr("验证身份以登录 Mac"))
-                .setSubtitle(tr("验证通过后，请在系统登录窗口输入 Mac 账户密码。"))
+                .setSubtitle(pair.uri.getHost())
+                .setDescription(LoginVault.hasSaved(app) ?
+                        tr("验证后使用这部手机保存的登录信息连接此 Mac。") :
+                        tr("验证通过后，请在系统登录窗口输入 Mac 账户密码。"))
                 .setNegativeButton(tr("取消"),app.getMainExecutor(),(d,i)->reject());
             if(Build.VERSION.SDK_INT>=30)builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG);
             builder.build().authenticate(new BiometricPrompt.CryptoObject(signer),cancel,app.getMainExecutor(),this);

@@ -118,7 +118,7 @@
 
 1. 让 Mac 接上电源、保持唤醒，确认主机正在运行。手机关闭 Wi-Fi，用蜂窝网络选择「连接 Mac」验证远程访问。
 2. 如果希望在 Mac 锁屏后也能登录，点主机「远程登录 → 打开共享设置」。在 macOS「通用 → 共享」开启 [屏幕共享](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac)，访问范围选「仅这些用户」，添加自己的 Mac 账户。将访问限制在可信网络内。
-3. Mac 锁屏后，手机再次连接。Android 点「在 App 内登录 Mac」。核对目标 Mac。公网直连时先验证手机指纹。输入当前 Mac 用户的账户和密码。解锁后自动切回高清。多屏时可切换视图，断开可能使 Mac 重新锁屏。
+3. Mac 锁屏后，手机再次连接。Android 点「在 App 内登录 Mac」，核对目标 Mac。公网直连时先验证手机指纹。首次登录输入当前 Mac 用户的账户和密码，兼容的 Android 11 及以上手机可选择[在手机上保存登录信息](DIRECT.md#在手机上保存登录信息)。解锁后自动切回高清。多屏时可切换视图，断开可能使 Mac 重新锁屏。
 4. 使用 Tailscale 域名模式时，若提示需要其他认证方式，用[其他查看器](mac/README.zh-CN.md#使用其他查看器)登录同一个 Mac 用户，再回来点「检查并重连」。
 
 <p align="center"><img src="shared/guide/remote.png" width="410" alt="Mac 远程登录页，点打开共享设置，完成后重新检查"></p>

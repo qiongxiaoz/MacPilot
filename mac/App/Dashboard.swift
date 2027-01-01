@@ -136,7 +136,7 @@ struct Dashboard:View {
             Button(tr("取消"),role:.cancel){}
         } message:{ change in
             Text(change.id.uppercased()+"\n"+(change.grant
-                ? tr("请核对手机编号。授权后，手机可通过公网直连使用屏幕共享登录这台 Mac。每次登录仍需验证指纹并输入 Mac 账户密码。")
+                ? tr("请核对手机编号。授权后，这部手机可通过公网直连使用屏幕共享登录。每次仍须验证手机指纹。手机可选择在本机加密保存 Mac 账号和密码。")
                 : tr("这部手机的锁屏登录权限将被撤销。公网直连和局域网配对不变。")))
         }
         .alert(directChange?.grant == true ? tr("允许这部手机公网直连？") : tr("撤销这部手机的公网授权？"),
@@ -425,7 +425,7 @@ struct Dashboard:View {
             Text(tr("使用 Tailscale 私网时，两端登录同一账号并选择 Tailscale 域名模式配对。"))
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
             Text(tr("验证远程访问")).font(.headline)
-            Text(tr("保持 Mac 唤醒并锁屏。在手机点「连接 Mac → 在 App 内登录」，公网直连时先验证指纹，再输入 Mac 账户密码并选择当前桌面。无法唤醒睡眠中的 Mac 或解锁 FileVault。"))
+            Text(tr("保持 Mac 唤醒并锁屏。在手机点「连接 Mac → 在 App 内登录」，验证指纹后使用已存信息或手动输入 Mac 账号密码。无法唤醒睡眠中的 Mac 或解锁 FileVault。"))
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
             Text(tr("仅在可信网络中使用屏幕共享。请关闭手机 Wi-Fi，通过移动网络验证连接。"))
                 .foregroundStyle(secondary).font(.caption).fixedSize(horizontal:false,vertical:true)

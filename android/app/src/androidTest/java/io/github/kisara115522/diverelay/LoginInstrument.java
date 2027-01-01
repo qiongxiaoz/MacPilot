@@ -14,10 +14,11 @@ public final class LoginInstrument extends Instrumentation {
     private final LinkedBlockingQueue<String> replies=new LinkedBlockingQueue<>();
     private LoginCanvas canvas;
     private MainActivity app;
-    private boolean playback,player,previews,pilot,loopback,asr,fixtures,mic;
+    private boolean playback,player,previews,pilot,loopback,asr,fixtures,mic,vault;
     private boolean voiceProject,desktopVoice,duplex,desktopText,recovery,requireIme;
     @Override public void onCreate(Bundle b){super.onCreate(b);
         requireIme=b!=null && "true".equals(b.getString("requireIme"));
+        vault=b!=null && "true".equals(b.getString("vault"));
         desktopVoice=b!=null && "true".equals(b.getString("desktopVoice"));
         recovery=b!=null && "true".equals(b.getString("recovery"));
         duplex=recovery || (b!=null && "true".equals(b.getString("duplex")));
@@ -45,25 +46,38 @@ public final class LoginInstrument extends Instrumentation {
         load(version,false);
     }
     private void load(String version,boolean direct) throws Exception {
+        load(version,direct,null);
+    }
+    private void load(String version,boolean direct,String memory) throws Exception {
         replies.clear();
         runOnMainSync(()->{
             canvas=new LoginCanvas(app,replies::add);
             app.root.addView(canvas,-1,-1);
             canvas.setWebChromeClient(new android.webkit.WebChromeClient(){
                 @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage msg){
-                    if (msg.messageLevel()==android.webkit.ConsoleMessage.MessageLevel.ERROR)
-                        replies.add("ERROR "+msg.message().substring(0,Math.min(120,msg.message().length())));
+                    if (msg.messageLevel()==android.webkit.ConsoleMessage.MessageLevel.ERROR){
+                        String code="other";
+                        for(String category:new String[]{"ResizeObserver","preventDefault","passive","cancelable",
+                            "TypeError","ReferenceError","SecurityError","RangeError","InvalidStateError",
+                            "Content Security Policy","Intervention","DOMException","SyntaxError","touch"})
+                            if(msg.message().contains(category)){code=category;break;}
+                        replies.add("ERROR "+msg.lineNumber()+" "+code);
+                    }
                     return true;
                 }
             });
             try {canvas.load();} catch(Exception ignored){replies.add("loadError");}
         });
         String boot=read();
-        check("ready".equals(boot),"offline bootstrap "+boot+" "+eval("[isSecureContext,document.readyState,typeof window.SkyVNC,location.origin,document.URL,document.title]"));
+        check("ready".equals(boot),"offline bootstrap");
         check("true".equals(eval("window.isSecureContext && !!crypto.subtle")),"WebCrypto unavailable");
         String expected=Language.english()?"Sign In":"登录 Mac";
         check("true".equals(eval("document.getElementById('submit').textContent==='"+expected+"'")),"localized sign-in");
         if(direct)send("direct-keys");
+        if(memory!=null){
+            send("status:{\"locked\":true}");
+            send("memory:"+memory);
+        }
         send("open");
         check("next".equals(read()),"initial receive");
         send(version.getBytes(StandardCharsets.US_ASCII));
@@ -84,10 +98,11 @@ public final class LoginInstrument extends Instrumentation {
         throw new AssertionError("expected "+kind);
     }
 
-    private void expectSingleKey(int symbol) throws Exception {
+    private void expectKeys(int... symbols) throws Exception {
         // RFB KeyEvent down and up, whether coalesced or delivered separately.
-        byte[] expected=java.nio.ByteBuffer.allocate(16).putInt(0x04010000).putInt(symbol)
-            .putInt(0x04000000).putInt(symbol).array();
+        var packets=java.nio.ByteBuffer.allocate(16*symbols.length);
+        for(int symbol:symbols)packets.putInt(0x04010000).putInt(symbol).putInt(0x04000000).putInt(symbol);
+        byte[] expected=packets.array();
         int offset=0;
         while(offset<expected.length){
             String frame=read();
@@ -98,6 +113,41 @@ public final class LoginInstrument extends Instrumentation {
         }
         check(replies.poll(150,TimeUnit.MILLISECONDS)==null,"duplicate key or automatic return");
     }
+    private void tapViewer(String selector) throws Exception {
+        // Wait until Chromium has committed the new canvas and its touch
+        // handlers before the first tap, including right after auto sign-in.
+        var drawn=new java.util.concurrent.CountDownLatch(1);
+        runOnMainSync(()->canvas.postVisualStateCallback(0,new android.webkit.WebView.VisualStateCallback(){
+            @Override public void onComplete(long requestId){drawn.countDown();}
+        }));
+        check(drawn.await(3,TimeUnit.SECONDS),"viewer not rendered");
+        String location=eval("(()=>{const r=document.querySelector('"+selector+"').getBoundingClientRect();"+
+            "return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight];})()");
+        var coordinates=new org.json.JSONArray(location);
+        float x=(float)coordinates.getDouble(0), y=(float)coordinates.getDouble(1);
+        check(x>0 && x<1 && y>0 && y<1,"target outside viewer");
+        long down=android.os.SystemClock.uptimeMillis();
+        for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP}){
+            runOnMainSync(()->{
+                long now=android.os.SystemClock.uptimeMillis();
+                var event=android.view.MotionEvent.obtain(down,now,action,x*canvas.getWidth(),y*canvas.getHeight(),0);
+                event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                try {canvas.dispatchTouchEvent(event);} finally {event.recycle();}
+            });
+            Thread.sleep(60);
+        }
+    }
+    private void expectPointer(String mode) throws Exception {
+        boolean click=false;
+        for(String item;(item=replies.poll(220,TimeUnit.MILLISECONDS))!=null;){
+            check(item.startsWith("data:"),mode+" unexpected tap event "+
+                (item.matches("failure|closed|next|resume|ERROR [0-9]+ [A-Za-z ]+") ? item : "other"));
+            byte[] frame=Base64.decode(item.substring(5),Base64.NO_WRAP);
+            check(frame.length==6 && frame[0]==5,"tap must only move or click the pointer");
+            if(frame[1]==1)click=true;
+        }
+        check(click,"input took focus before Mac click");
+    }
     private void verifyDirectKeys() throws Exception {
         check("true".equals(eval("document.getElementById('keybox').hidden")),"keys before lock status");
         send("status:{\"locked\":true}");
@@ -107,19 +157,7 @@ public final class LoginInstrument extends Instrumentation {
             "document.getElementById('keys').value===''")),"missing secure direct input");
         check(replies.poll(150,TimeUnit.MILLISECONDS)==null,"unexpected automatic input");
         // Tap the middle of the simulated framebuffer, never the native host.
-        String location=eval("(()=>{const r=document.querySelector('#display canvas').getBoundingClientRect();"+
-            "return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight];})()");
-        var coordinates=new org.json.JSONArray(location);
-        float x=(float)coordinates.getDouble(0), y=(float)coordinates.getDouble(1);
-        check(x>0 && x<1 && y>0 && y<1,"framebuffer outside viewer");
-        for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP}){
-            runOnMainSync(()->{
-                long now=android.os.SystemClock.uptimeMillis();
-                var event=android.view.MotionEvent.obtain(now,now,action,x*canvas.getWidth(),y*canvas.getHeight(),0);
-                try {canvas.dispatchTouchEvent(event);} finally {event.recycle();}
-            });
-            Thread.sleep(60);
-        }
+        tapViewer("#display canvas");
         String focused="document.activeElement===document.getElementById('keys')";
         for(int n=0;n<30 && !"true".equals(eval(focused));n++)Thread.sleep(40);
         check("true".equals(eval(focused)),"tap failed to focus the secure input");
@@ -127,14 +165,7 @@ public final class LoginInstrument extends Instrumentation {
             awaitUi(()->canvas.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime()),
                     "secure keyboard not visible");
         }
-        boolean click=false;
-        for(String item;(item=replies.poll(220,TimeUnit.MILLISECONDS))!=null;){
-            check(item.startsWith("data:"),"unexpected tap event");
-            byte[] frame=Base64.decode(item.substring(5),Base64.NO_WRAP);
-            check(frame.length==6 && frame[0]==5,"tap must only move or click the pointer");
-            if(frame[1]==1)click=true;
-        }
-        check(click,"input took focus before Mac click");
+        expectPointer("manual");
         // A late Wake Display refresh must not dismiss the keyboard.
         send("show");
         check(read().startsWith("data:"),"missing wake refresh");
@@ -150,17 +181,17 @@ public final class LoginInstrument extends Instrumentation {
                 var handler=connection.getHandler();
                 if(handler!=null)handler.post(enter);else enter.run();
             });
-            expectSingleKey(0xff0d);
+            expectKeys(0xff0d);
         }
         check("true".equals(eval("(()=>{const k=document.getElementById('keys');k.value='x';"+
             "k.dispatchEvent(new Event('input',{bubbles:true}));return k.value==='';})()")),"key text retained");
-        expectSingleKey('x');
+        expectKeys('x');
         eval("document.getElementById('backspace').click()");
-        expectSingleKey(0xff08);
+        expectKeys(0xff08);
         eval("document.getElementById('enter').click()");
-        expectSingleKey(0xff0d);
+        expectKeys(0xff0d);
         eval("document.getElementById('keys').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))");
-        expectSingleKey(0xff0d);
+        expectKeys(0xff0d);
         eval("document.getElementById('keys').value='x'");
     }
     private void verifyKeysClosed() throws Exception {
@@ -169,7 +200,7 @@ public final class LoginInstrument extends Instrumentation {
         eval("document.getElementById('enter').click();document.getElementById('backspace').click()");
         check(replies.poll(150,TimeUnit.MILLISECONDS)==null,"accepted keys after handoff or close");
     }
-    private void syntheticDesktop(boolean direct) throws Exception {
+    private void sendChallenge() throws Exception {
         // Memory-only test fixture. The peer discards all output, there is no
         // network connection, real account, or password validation.
         java.security.KeyPairGenerator g=java.security.KeyPairGenerator.getInstance("DH");
@@ -186,10 +217,18 @@ public final class LoginInstrument extends Instrumentation {
         }
         send(fixture.array());
         waitFor("next");
+    }
+    private void syntheticDesktop(boolean direct) throws Exception {
+        sendChallenge();
         check("true".equals(eval("document.getElementById('account').value='sample';"+
             "document.getElementById('pass').value='test-only';"+
             "document.getElementById('submit').click(); document.getElementById('pass').value===''")),
             "form was not cleared");
+        completeAuthentication(direct);
+        if(direct)verifyDirectKeys();
+        verifyDesktop(direct);
+    }
+    private void completeAuthentication(boolean direct) throws Exception {
         check(read().startsWith("data:"),"expected library output");
         send(new byte[4]);
         waitFor("next");
@@ -203,8 +242,9 @@ public final class LoginInstrument extends Instrumentation {
         waitFor("authenticated");
         waitFor("next");
         check("true".equals(eval("!document.getElementById('desktop').hidden")),"desktop not visible");
-        if(direct)verifyDirectKeys();
-        else check("true".equals(eval("document.getElementById('keybox').hidden && "+
+    }
+    private void verifyDesktop(boolean direct) throws Exception {
+        if(!direct)check("true".equals(eval("document.getElementById('keybox').hidden && "+
             "document.getElementById('keyboard').offsetWidth>0 && document.getElementById('resume').offsetWidth>0")),
             "legacy keyboard and HD controls");
         check("8".equals(eval("document.querySelector('#display canvas').width")),"selected monitor width");
@@ -246,9 +286,112 @@ public final class LoginInstrument extends Instrumentation {
         dispose();
         verifyLogin(false);
         verifyLogin(true);
+        verifyMemory();
+    }
+    private void verifyMemory() throws Exception {
+        var empty="{\"account\":\"\",\"password\":\"\"}";
+        var account="{\"account\":\"sample\",\"password\":\"\"}";
+        var saved="{\"account\":\"sample\",\"password\":\"xy\"}";
+        memoryLogin(empty);
+        check("true".equals(eval("document.querySelector('#rememberAccount')?.offsetWidth>0 && "+
+            "!document.querySelector('#rememberAccount').checked && !document.querySelector('#savePassword').checked")),
+            "direct login must offer opt-in storage");
+        eval("document.getElementById('account').value='sample';document.getElementById('pass').value='xy';"+
+             "document.getElementById('savePassword').click()");
+        check("true".equals(eval("document.getElementById('rememberAccount').checked")),"password requires account");
+        tapViewer("#submit");
+        check(("remember:"+saved).equals(read()),"explicit local save missing");
+        send("close");
+        waitFor("closed");
+        dispose();
+
+        memoryLogin(account);
+        check("true".equals(eval("document.getElementById('account').value==='sample' && "+
+            "document.getElementById('rememberAccount').checked && document.getElementById('pass').value===''")),
+            "saved account not prefilled");
+        eval("document.getElementById('pass').value='xy'");
+        tapViewer("#submit");
+        check(("remember:"+account).equals(read()),"account-only choice leaked password");
+        send("close");
+        waitFor("closed");
+        dispose();
+
+        memoryLogin(account);
+        eval("document.getElementById('rememberAccount').click();document.getElementById('pass').value='xy'");
+        tapViewer("#submit");
+        check("forgetMemory".equals(read()),"account opt-out ignored");
+        send("close");
+        waitFor("closed");
+        dispose();
+
+        memoryLogin(saved);
+        check("true".equals(eval("document.getElementById('login').hidden && "+
+                "document.getElementById('account').value==='' && document.getElementById('pass').value===''")),
+                "stored credentials must bypass the form");
+        sendChallenge();
+        completeAuthentication(true);
+        String armed="document.getElementById('fillStored').offsetWidth>0 && !document.getElementById('fillStored').disabled";
+        check("false".equals(eval(armed)),"fill before tap");
+        tapViewer("#display canvas");
+        expectPointer("saved");
+        check("true".equals(eval(armed)),"tap did not offer saved unlock");
+        eval("document.getElementById('fillStored').click()");
+        check(replies.poll(150,TimeUnit.MILLISECONDS)==null,"scripted submission");
+        tapViewer("#fillStored");
+        expectKeys('x','y',0xff0d);
+        check("false".equals(eval(armed)),"stored password remained armed");
+        send("status:{\"locked\":false}");
+        waitFor("resume");
+        verifyKeysClosed();
+        dispose();
+
+        for(String action:new String[]{"screen","hide"}){
+            memoryLogin(saved);
+            sendChallenge();
+            completeAuthentication(true);
+            tapViewer("#display canvas");
+            expectPointer("saved");
+            check("true".equals(eval(armed)),"missing confirmation action");
+            if(action.equals("screen")){
+                eval("document.getElementById('screen').click()");
+                check(read().startsWith("data:"),"missing display change");
+            }else{
+                send("hide");
+                verifyKeysClosed();
+            }
+            check("false".equals(eval(armed)),"stored fill remained active after "+action);
+            send("close");
+            waitFor("closed");
+            dispose();
+        }
+
+        memoryLogin(saved);
+        sendChallenge();
+        check(read().startsWith("data:"),"expected automatic authentication");
+        send(new byte[]{0,0,0,1,0,0,0,0});
+        check("rejectMemory".equals(read()) && "failure".equals(read()),"saved rejection not reported");
+        check(replies.poll(200,TimeUnit.MILLISECONDS)==null,"automatic retry after rejection");
+        check("true".equals(eval("typeof window.SkyVNC==='undefined'")),"global Android command entry");
+        dispose();
+
+        memoryLogin(saved);
+        sendChallenge();
+        completeAuthentication(true);
+        eval("document.querySelector('#display canvas').dispatchEvent(new CustomEvent('gesturestart',"+
+            "{detail:{type:'onetap',clientX:80,clientY:80}}))");
+        check("false".equals(eval(armed)),"synthetic remote gesture armed password");
+        send("close");
+        waitFor("closed");
+        dispose();
+    }
+    private void memoryLogin(String message) throws Exception {
+        load("RFB 003.889\n",true,message);
+        send(new byte[]{1,30});
+        waitFor("next");
     }
     private void verifyLogin(boolean direct) throws Exception {
         load("RFB 003.889\n",direct);
+        check("true".equals(eval("document.getElementById('memory').hidden")),"storage without opt in");
         send(new byte[]{4,30,33,36,35});
         check("data:Hg==".equals(read()),"Apple authentication not selected");
         check("next".equals(read()),"client stopped");
@@ -823,6 +966,12 @@ public final class LoginInstrument extends Instrumentation {
             Intent start=new Intent(getTargetContext(),MainActivity.class);
             start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             app=(MainActivity)startActivitySync(start);
+            if(vault){
+                LoginVaultInstrument.verify(this,app);
+                result.putString("login","PASS biometric signature, encrypted login, account only, clear and unpair");
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
             if(desktopText){
                 verifyDesktopText();
                 result.putString("desktopText","PASS scroll, manual draft, reselect, rejected and confirmed insert, trackpad, voice exclusion and disconnect");
@@ -897,7 +1046,14 @@ public final class LoginInstrument extends Instrumentation {
         }catch(Throwable t){
             if(t instanceof java.util.concurrent.ExecutionException && t.getCause()!=null)t=t.getCause();
             dispose();
-            result.putString("login","FAIL "+(t instanceof AssertionError?t.getMessage():t.getClass().getSimpleName()));
+            String detail=t instanceof AssertionError?t.getMessage():t.getClass().getSimpleName();
+            if(vault)for(var frame:t.getStackTrace()){
+                if(frame.getClassName().contains(".LoginVault")){
+                    detail+=" "+frame.getFileName()+"#"+frame.getLineNumber();
+                    break;
+                }
+            }
+            result.putString("login","FAIL "+detail);
             finish(Activity.RESULT_CANCELED,result);
         }
     }

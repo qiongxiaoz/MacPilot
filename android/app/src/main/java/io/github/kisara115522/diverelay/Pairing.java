@@ -31,8 +31,9 @@ final class Pairing {
     static KeyStore keys() throws Exception {
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);return ks;
     }
-    static void discard(String alias) {
+    private static void discard(Context app,String alias) {
         if(alias==null || !alias.startsWith("skydive.mobile."))return;
+        LoginVault.remove(app,alias);
         FingerprintLogin.forget(alias);
         try {keys().deleteEntry(alias);} catch (Exception ignored) {}
     }
@@ -40,7 +41,7 @@ final class Pairing {
         String old=prefs(c).getString("alias",null);
         prefs(c).edit().clear().apply();
         MacSockets.forget(c);
-        discard(old);
+        discard(c,old);
     }
     Pairing(Context c,String raw) {
         app=c.getApplicationContext();
@@ -132,8 +133,8 @@ final class Pairing {
                     .putString("pin",pin).commit()) throw new IllegalStateException();
             committed=true;
             MacSockets.forget(app);
-            discard(old);
+            discard(app,old);
         }
     }
-    synchronized void close() {if(enrolling && !committed)discard(alias);}
+    synchronized void close() {if(enrolling && !committed)discard(app,alias);}
 }

@@ -14,7 +14,7 @@ import java.io.IOException;
 import java.util.function.Consumer;
 
 /** Single offline, non-navigable page. There is no JavaScript interface to the app.
- * Only an origin-bound MessagePort carrying bytes and enumerated UI events. */
+ * Only an origin-bound MessagePort for the encrypted transport, login form and UI events. */
 final class LoginCanvas extends WebView {
     private static final Uri LOCAL=Uri.parse("https://skydive.invalid");
     private static final String PAGE=LOCAL+"/viewer";
