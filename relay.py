@@ -164,13 +164,21 @@ class Session:
             # enforces the much shorter microphone lease.
             self.last_pong_beacon = beacon
             self.pong = time.monotonic()
-            self.voice.keep(press,beacon)
+            if not self.duplex or not self.duplex.press or self.duplex.video_fresh():
+                self.voice.keep(press,beacon)
         elif kind == "down":
             requested = m.get("duplex", False)
             if type(requested) is not bool:
                 return
             allowed = not requested or (self.duplex and not self.duplex.task and self.duplex.available())
-            accepted = allowed and self.voice.begin(press,beacon)
+            grace = m.get("voiceGrace") is True
+            if (allowed and grace and not self.voice.id and self.voice.mode != "off"
+                    and type(press) is int and self.voice.highest_press < press <= 0xffffffff
+                    and self.voice.recent(beacon) and not self.voice.fresh(beacon)):
+                # Retry only after a fresh tick, without ever granting the stale press.
+                self.send(type="gate",press=0,denied=press,stale=True)
+                return
+            accepted = allowed and self.voice.begin(press,beacon, recoverable=grace)
             if accepted:
                 self.invalidate_text()
                 self.cancel_drag()
@@ -179,7 +187,11 @@ class Session:
             elif requested and type(press) is int and 0 < press <= 0xffffffff:
                 self.send(type="duplex", press=press, state="unavailable")
             self.send(type="gate",press=self.voice.id if accepted else 0,denied=0 if accepted else press)
-        elif kind == "up" and press == self.voice.id:
+        elif kind == "up" and type(press) is int and 0 < press <= 0xffffffff:
+            # A release also cancels an ungranted retry after a stale heartbeat.
+            self.voice.highest_press = max(press, self.voice.highest_press)
+            if press != self.voice.id:
+                return
             if self.duplex and self.duplex.press:
                 self.duplex.stop()
             else:
@@ -223,20 +235,34 @@ class Session:
         elif kind == "key" and time.monotonic()-self.video.last_key > .25:
             self.video.command("key")
 
+    def voice_timed_out(self):
+        return bool(self.voice.id and self.voice.recoverable and (
+            self.voice.clock() >= self.voice.expires or
+            (self.duplex and self.duplex.press and time.monotonic()-self.last_ack >= VIEW_TIMEOUT)))
+
+    def timeout(self):
+        self.timed_out = True
+        self.end()
+
     async def monitor(self):
         try:
             while not self.finished.is_set():
                 now = time.monotonic()
                 if self.lock_check and self.lock_check():
                     break
-                if now-self.pong >= VIEW_TIMEOUT:
+                video_gap = self.video_gap(now)
+                if now-self.pong >= VIEW_TIMEOUT or video_gap >= VIEW_TIMEOUT or self.voice_timed_out():
                     self.timed_out = True
                     break
                 self.expire_drag(now)
+                if self.voice.recoverable and self.duplex and self.duplex.press and not self.duplex.video_fresh():
+                    self.voice.pause()
                 b = self.voice.tick()
                 if self.duplex and self.duplex.press and not self.duplex.live():
                     self.duplex.stop()
                 self.send(type="tick",beacon=b,mode=("blackhole" if self.voice.mode=="mobile" else self.voice.mode),press=self.voice.id,
+                          videoPaused=video_gap >= 1, videoReady=bool(self.acked),
+                          voiceGrace=True, voicePaused=self.voice.paused, ackBeacon=self.voice.ack_beacon,
                           peak=self.voice.peak,count=self.voice.packets,
                           duplex=bool(self.duplex and self.duplex.available()),
                           desktopText=bool(self.desktop_text and self.desktop_text.tick()),
@@ -266,8 +292,15 @@ class SocketSession(Session):
         self.ws = ws
         self.outbox = asyncio.Queue(maxsize=16)
         self.sequence = self.acked = 0
-        self.last_ack = 0.
+        self.last_ack = self.pending_since = 0.
         self.keysince = 0.0
+
+    def video_gap(self, now):
+        # A still desktop may have nothing to send. Only time an outstanding
+        # frame after the decoder has successfully acknowledged its first one.
+        if not self.acked or self.acked >= self.sequence:
+            return 0.
+        return now - max(self.last_ack, self.pending_since)
 
     def send(self, **payload):
         if payload.get("type")=="tick" and not self.outbox.empty():
@@ -275,7 +308,7 @@ class SocketSession(Session):
             # must not accumulate a queue of stale ticks and evict the viewer.
             return
         if self.outbox.full():
-            self.end()
+            self.timeout()
         else:
             self.outbox.put_nowait(json.dumps(payload,separators=(",",":")))
 
@@ -304,6 +337,8 @@ class SocketSession(Session):
                     self.video.command("key")
                 continue
             recovery = False
+            if self.acked == self.sequence:
+                self.pending_since = time.monotonic()
             self.sequence += 1
             header = struct.pack(">IIB",self.sequence,packet.pts & 0xffffffff,packet.is_keyframe)
             await self.ws.send_bytes(header + packet.payload)
@@ -331,10 +366,15 @@ class SocketSession(Session):
                  (self.listen(), self.send_loop(), self.monitor(), self.finished.wait())]
         if self.video is not None:
             tasks.append(asyncio.create_task(self.frames()))
+        interrupted = False
         try:
             done,_ = await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
             for t in done:
                 t.result()
+        except (OSError, RuntimeError):
+            # Internal errors and broken writers must not look like a deliberate stop.
+            interrupted = not self.finished.is_set()
+            raise
         finally:
             self.end()
             for t in tasks:
@@ -344,6 +384,8 @@ class SocketSession(Session):
                 await close_locked(self.ws, self.lock_notice, self.tailnet_ip)
             elif self.timed_out:
                 await self.ws.close(code=4002, message=b"Viewer heartbeat timeout")
+            elif interrupted:
+                await self.ws.close(code=1011)
             else:
                 await self.ws.close()
 
@@ -385,6 +427,7 @@ class Host:
         self.tailnet = bool(getattr(options, "tailnet", False))
         self.tailnet_ip = getattr(options,"tailnet_ip",None)
         self.auth = Auth(Devices(getattr(options,"state_dir",HOME)))
+        self.direct=None
         self.session=self.device=None
         self.problem = None
         self.codex_enabled = False
@@ -497,14 +540,22 @@ class Host:
         limit = 2048 if request.path == "/desktop-status" else 128 * 1024
         ws=web.WebSocketResponse(max_msg_size=limit,compress=False,timeout=1)
         await ws.prepare(request)
+        return await self.serve_socket(ws, request.path, trusted=getattr(request, "secure", False))
+
+    async def serve_socket(self, ws, path, *, direct_pub=None, trusted=False):
         self.check_lock(force=True)
-        proof=await self.auth.verify(ws)
+        proof=await self.auth.verify(ws, resume_only=direct_pub)
         if proof is None:
             await ws.close(code=1008)
             return ws
         pub,method=proof
-        if request.path in ("/codex-voice", "/codex-project", "/codex-history"):
-            if self.session and self.session.duplex and self.session.duplex.task:
+        if direct_pub is not None and (self.done.is_set() or self.check_lock(force=True)
+                or not self.auth.devices.known(direct_pub) or pub != direct_pub or method != "resume"):
+            await ws.close(code=1008)
+            return ws
+        if path in ("/codex-voice", "/codex-project", "/codex-history"):
+            if ((self.device is not None and self.device != pub)
+                    or (self.session and self.session.duplex and self.session.duplex.task)):
                 await ws.close(code=1013)
                 return ws
             # Reserve before serve can await a previous call's finalization.
@@ -512,13 +563,13 @@ class Host:
                 self.session.invalidate_text()
             self.codex_links += 1
             try:
-                return await codex_voice.serve(self, ws, pub, method, development=request.path != "/codex-voice",
-                                               history_only=request.path == "/codex-history")
+                return await codex_voice.serve(self, ws, pub, method, development=path != "/codex-voice",
+                                               history_only=path == "/codex-history")
             finally:
                 self.codex_links -= 1
-        if request.path == "/files":
+        if path == "/files":
             return await fileshare.serve(self, ws, pub, method)
-        if request.path=="/desktop-status":
+        if path=="/desktop-status":
             return await self.desktop_status(ws,pub,method)
         if self.check_lock(force=True):
             if method != "resume" or not self.auth.devices.known(pub):
@@ -527,18 +578,26 @@ class Host:
             await ws.send_json(dict(type="ready"))
             await close_locked(ws, self.tailnet, self.tailnet_ip)
             return ws
-        tools = request.path == "/control"
+        tools = path == "/control"
         if not tools and getattr(self.args, "tools_only", False):
             await ws.close(code=4003, message=b"Use tools")
             return ws
-        if self.session or self.done.is_set() or (self.files_device and self.files_device != pub):
+        if (self.session or self.done.is_set() or (self.files_device and self.files_device != pub)
+                or (self.codex_device is not None and self.codex_device != pub)):
             await ws.close(code=1013)
             return ws
         session=None
         try:
             # No await between rechecking the credential and reserving the host.
             self.problem=None
-            video = None if tools else Screen(self.args.display, self.args.width, self.args.mbps)
+            if tools:
+                video = None
+            elif direct_pub is None:
+                video = Screen(self.args.display, self.args.width, self.args.mbps)
+            else:
+                rate = ws.quality.rate(min(4, self.args.mbps))
+                width = {1: 640, 2: 960}.get(rate, 1280)
+                video = Screen(self.args.display, min(self.args.width, width), rate)
             session = SocketSession(video, Voice("off" if tools else self.args.audio), ws)
             self.auth.commit(pub,method)
             self.device=pub
@@ -553,7 +612,12 @@ class Host:
                 session.pointer=self.pointer_handler
                 session.space=self.space_handler
             self.session=session
-            await ws.send_json(dict(type="ready"))
+            ready = dict(type="ready")
+            if trusted and self.direct and method == "resume" and direct_pub is None:
+                profile = self.direct.profile(pub)
+                if profile is not None:
+                    ready["p2pProfile"] = profile
+            await ws.send_json(ready)
             print("设备验证通过，已连接。",flush=True)
             self.check_lock(force=True)
             await session.stream()

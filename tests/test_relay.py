@@ -191,6 +191,20 @@ class PairingTest(unittest.IsolatedAsyncioTestCase):
             while self.host.session:
                 await asyncio.sleep(.02)
 
+    async def test_second_phone_cannot_open_tools_during_another_phones_call(self):
+        self.host.auth.devices.remember(base64.b64decode(self.pub))
+        self.host.codex_device = b"already-speaking"
+        ws, reply = await self.connect("resume", path="/control")
+        self.assertEqual((reply.type, reply.data), (WSMsgType.CLOSE, 1013))
+        self.assertIsNone(self.host.session)
+
+    async def test_second_phone_cannot_open_voice_while_another_controls_the_desktop(self):
+        self.host.auth.devices.remember(base64.b64decode(self.pub))
+        self.host.device = b"already-controlling"
+        _, reply = await self.connect("resume", path="/codex-voice")
+        self.assertEqual((reply.type, reply.data), (WSMsgType.CLOSE, 1013))
+        self.assertIsNone(self.host.codex_device)
+
     async def test_locked_only_signed_device_sees_status(self):
         public=base64.b64decode(self.pub)
         self.host.auth.devices.remember(public)

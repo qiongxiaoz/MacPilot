@@ -72,11 +72,11 @@ Both apps follow the system language. Use the globe on your Mac or **Language** 
 - **See the whole display.** Turn your phone sideways to hide the toolbars. Double-tap or pinch to zoom, drag to pan and tap **Fit** to reset the view.
 - **Virtual mouse.** Grant Accessibility on the Mac and enable **Allow mouse control from paired phones**. Tap **Control** to use direct touch. Tap to click or swipe vertically with one finger to scroll the pane where you start (both apps 0.6.19 or later). Hold and slide to drag. Tap **Touch** to switch to the trackpad and slide one finger to move the pointer. Lift to release. Use two fingers to pan or zoom. Tap **Exit Control** to return to viewing.
 - **Text input.** With both apps on 0.6.20 or later, authorize Codex and other apps separately on the Mac. Stop voice, enter **Control** and tap **Keyboard**. You can draft first and tap **Choose field** to place the caret. Tap **Insert** to write one line at the verified caret, then send manually. Some custom editors do not expose a writable text field.
-- **Resume after a drop.** Audio stops and the last frame stays visible. Tap **Reconnect** to resume in place or **Return Home** to leave.
+- **Resume after a drop.** On Android, audio pauses and the last frame stays visible. The app retries in the foreground and shows a notice after about a second. You can cancel at any time.
 
 ## Talk to Skydive
 
-**Voice modes.** Choose **Phone Mic** on your Mac. On Android, tap the waveform to switch between Push to Talk and Live Mic. Hold to speak and release to mute, or tap **Start mic** for continuous audio. Tap the red button to mute. The microphone stays below the desktop. Each connection starts muted.
+**Voice modes.** Choose **Phone Mic** on your Mac. On Android, tap the waveform to switch between Push to Talk and Live Mic. Hold to speak and release to mute, or tap **Start mic** for continuous audio. Tap the red button to mute. The microphone stays below the desktop. New sessions start muted. On Android, automatic reconnection in the foreground can resume an active Live Mic session and keeps your mute setting.
 
 <p align="center">
   <img src="assets/en/active.png" width="100%" alt="The entire desktop remains visible above the active microphone">
@@ -96,7 +96,7 @@ Confirm that listening has ended in Skydive before restoring your previous micro
 
 **Screenshots and recording.** At the bottom of Android Home, select **Screen capture**. Enable the paired home screen, desktop or Mac sign-in window separately. Select **Save**. Enabled pages can also appear during screen sharing.
 
-**Help at the point of failure.** Select **View setup guide** on an error to open the matching instructions and screenshot. Close the guide to return to the app. After a network interruption, **Reconnect** remains available on the paused desktop.
+**Help at the point of failure.** Select **View setup guide** on an error to open the matching instructions and screenshot. Close the guide to return to the app. On Android, tap **Cancel automatic reconnect** to stop retries.
 
 ## Remote access
 

@@ -7,6 +7,7 @@ import sys
 import time
 
 import relay
+from direct_host import DirectHost
 from pilot import Pilot
 from media import CAPTURE
 from voice_project import Project
@@ -124,6 +125,27 @@ def set_codex_projects(host, entries):
     host.codex_projects = projects
 
 
+def report_grants(host, *, failed=False):
+    devices = host.auth.devices
+    granted = host.direct.granted()
+    ids = [devices.fingerprint(pub) for pub in devices.public_keys() if pub in granted]
+    emit("p2p_grants", devices=ids, remaining=host.direct.remaining(), failed=failed)
+
+
+async def change_grant(host, command):
+    action, _, fingerprint = command.partition(" ")
+    devices = host.auth.devices
+    matches = [pub for pub in devices.public_keys() if devices.fingerprint(pub) == fingerprint]
+    ok = False
+    if len(matches) == 1:
+        if action == "p2p-grant":
+            if not host.check_lock(force=True):
+                ok = await host.direct.grant(matches[0])
+        else:
+            ok = await host.direct.revoke(matches[0])
+    report_grants(host, failed=not ok)
+
+
 async def commands(host, pin, actions, pilot):
     # This private pipe closes automatically if the app crashes or quits.
     reader = asyncio.StreamReader(limit=256 * 1024)
@@ -137,6 +159,10 @@ async def commands(host, pin, actions, pilot):
             command = line.decode("utf8",errors="replace").strip()
             if command.startswith("{"):
                 answer = json.loads(command)
+                if "p2p" in answer:
+                    await host.direct.configure(answer["p2p"])
+                    report_grants(host)
+                    continue
                 if answer.get("desktopText") is True:
                     if host.session and host.session.desktop_text:
                         host.session.desktop_text.finish(answer.get("request"), answer.get("ok"))
@@ -175,16 +201,22 @@ async def commands(host, pin, actions, pilot):
                 emit("pair", link=host.origin+"/#"+host.auth.token+suffix)
             elif command == "cancel":
                 host.auth.token=""
+            elif command.startswith(("p2p-grant ", "p2p-revoke ")):
+                await change_grant(host, command)
             elif command.startswith("revoke "):
                 if host.device and host.auth.devices.fingerprint(host.device) == command[7:]:
                     host.session.cancel_drag()
                     host.session.invalidate_text()
                 host.auth.devices.revoke(command[7:])
+                await host.direct.reconcile()
+                report_grants(host)
             elif command == "revoke-all":
                 if host.session:
                     host.session.cancel_drag()
                     host.session.invalidate_text()
                 host.auth.devices.revoke_all()
+                await host.direct.reconcile()
+                report_grants(host)
                 host.auth.token=""
     finally:
         transport.close()
@@ -201,11 +233,14 @@ async def supervise(host, pin, proxy):
         emit("status", **last)
         emit(event, **fields)
 
+    host.direct = DirectHost(host, emit)
+    await host.direct.reconcile()
     pilot=Pilot(host, pilot_event)
     host.pilot_handler=pilot.request
     actions=Actions()
     host.action_handler=actions.request
     emit("ready", endpoint=host.origin, locked=host.check_lock(force=True))
+    report_grants(host)
     task=asyncio.create_task(commands(host,pin,actions,pilot))
     monitor=asyncio.create_task(host.wait())
     try:
@@ -230,6 +265,7 @@ async def supervise(host, pin, proxy):
         for worker in (task,monitor):
             worker.cancel()
         await asyncio.gather(task,monitor,return_exceptions=True)
+        await host.direct.stop()
 
 
 def main():

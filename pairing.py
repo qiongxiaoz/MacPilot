@@ -4,6 +4,7 @@ import base64
 import hmac
 import hashlib
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import time
@@ -33,6 +34,9 @@ class Devices:
     @staticmethod
     def fingerprint(pub):
         return hashlib.sha256(pub).hexdigest()[:16]
+
+    def public_keys(self):
+        return [pub for pub, in self.db.execute("SELECT pub FROM devices")]
 
     def list_ids(self):
         return [self.fingerprint(row[0]) for row in self.db.execute("SELECT pub FROM devices ORDER BY rowid")]
@@ -67,12 +71,14 @@ class Auth:
                 and time.monotonic()<self.expires and
                 hmac.compare_digest(token.encode(),self.token.encode()))
 
-    async def verify(self,ws):
+    async def verify(self,ws, *, resume_only=None):
         try:
             hello=await ws.receive_json(timeout=6)
             if not isinstance(hello,dict):
                 return None
             pub=base64.b64decode(hello["publicKey"],validate=True)
+            if resume_only is not None and (hello.get("type") != "resume" or pub != resume_only):
+                return None
             if len(pub)!=65 or pub[0]!=4 or not self.allowed(hello,pub):
                 return None
             key=ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(),pub)
@@ -84,6 +90,13 @@ class Auth:
             signature=base64.b64decode(reply["signature"],validate=True)
             key.verify(signature,("DiveRelay/v1|"+nonce).encode(),ec.ECDSA(hashes.SHA256()))
             if self.allowed(hello,pub):
+                # Voice continuity is scoped to this verified socket, never the pairing record.
+                if "voiceResume" in hello:
+                    ref = hello["voiceResume"]
+                    if hello["type"] != "resume" or not isinstance(ref, str) or not re.fullmatch(r"new|[a-f0-9]{64}",ref):
+                        return None
+                    ws.voice_resume = ref
+                    ws.voice_ack = hello.get("voiceAck") is True
                 return pub,hello["type"]
         except (KeyError, ValueError, TypeError, TimeoutError, InvalidSignature,
                 RecursionError, ConnectionError, asyncio.IncompleteReadError):

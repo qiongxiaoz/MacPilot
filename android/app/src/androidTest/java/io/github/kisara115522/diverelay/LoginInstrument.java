@@ -15,10 +15,11 @@ public final class LoginInstrument extends Instrumentation {
     private LoginCanvas canvas;
     private MainActivity app;
     private boolean playback,player,previews,pilot,loopback,asr,fixtures,mic;
-    private boolean voiceProject,desktopVoice,duplex,desktopText;
+    private boolean voiceProject,desktopVoice,duplex,desktopText,recovery;
     @Override public void onCreate(Bundle b){super.onCreate(b);
         desktopVoice=b!=null && "true".equals(b.getString("desktopVoice"));
-        duplex=b!=null && "true".equals(b.getString("duplex"));
+        recovery=b!=null && "true".equals(b.getString("recovery"));
+        duplex=recovery || (b!=null && "true".equals(b.getString("duplex")));
         desktopText=b!=null && "true".equals(b.getString("desktopText"));
         voiceProject=b!=null && "true".equals(b.getString("voiceProject"));
         playback=b!=null && "true".equals(b.getString("playback"));
@@ -382,12 +383,60 @@ public final class LoginInstrument extends Instrumentation {
             (exitOnLeft ? exit.getLeft()>=app.dp(8) && exit.getRight()<w/2 && bar.getLeft()>w/2
                         : exit.getRight()<=w-app.dp(8) && exit.getLeft()>w/2 && bar.getRight()<w/2);
     }
+    private void interruptTicks(String origin,String scenario) throws Exception {
+        var request=new okhttp3.Request.Builder().url(origin+"/fixture/gap/"+scenario)
+                .post(okhttp3.RequestBody.create(new byte[0])).build();
+        try(var response=Link.HTTP.newCall(request).execute()){
+            check(response.code()==204,"recovery fixture");
+        }
+    }
+    private boolean stallVisible(){
+        var matches=new java.util.ArrayList<android.view.View>();
+        app.root.findViewsWithText(matches,Language.tr("连接中断，正在等待 Mac 响应"),
+            android.view.View.FIND_VIEWS_WITH_TEXT);
+        return !matches.isEmpty();
+    }
+    private void verifyRecovery(String origin,Link first,int press,android.view.View mute) throws Exception {
+        check(micPackets(origin)>=3,"initial silent microphone");
+        interruptTicks(origin,"brief");
+        Thread.sleep(800);
+        int before=micPackets(origin);
+        runOnMainSync(()->check(!stallVisible() && app.link==first && app.heldPress==press,"notice for brief hiccup"));
+        interruptTicks(origin,"pause");
+        awaitUi(this::stallVisible,"missing heartbeat warning");
+        awaitUi(()->!stallVisible() && app.link==first && app.heldPress==press,"original press lost");
+        for(int i=0;i<20 && micPackets(origin)<=before+5;i++)Thread.sleep(100);
+        check(micPackets(origin)>before+5,"microphone did not resume");
+        runOnMainSync(mute::performClick);
+        interruptTicks(origin,"disconnect");
+        awaitUi(this::stallVisible,"no warning before outage");
+        awaitUi(()->app.live && app.link!=first && app.heldPress!=0 &&
+                app.root.findViewWithTag("duplex:mute").isEnabled(),"no duplex after reconnect");
+        var restored=(android.widget.TextView)app.root.findViewWithTag("duplex:mute");
+        runOnMainSync(()->check(restored.getText().equals(Language.tr("开麦")),"mute not preserved"));
+        check(micPackets(origin)==0,"muted audio transmitted");
+        runOnMainSync(restored::performClick);
+        for(int i=0;i<25 && micPackets(origin)<3;i++)Thread.sleep(100);
+        check(micPackets(origin)>=3,"unmute after reconnect");
+        Link second=app.link;
+        interruptTicks(origin,"disconnect");
+        awaitUi(()->app.live && app.link!=second && app.heldPress!=0,"active duplex did not rejoin");
+        for(int i=0;i<25 && micPackets(origin)<3;i++)Thread.sleep(100);
+        check(micPackets(origin)>=3,"active microphone did not resume");
+        runOnMainSync(()->app.root.findViewWithTag("duplex:stop").performClick());
+        Link third=app.link;
+        interruptTicks(origin,"disconnect");
+        awaitUi(()->app.live && app.link!=third && app.link.canDuplex(),"video did not rejoin");
+        Thread.sleep(500);
+        check(app.guideWindow==null && app.heldPress==0 && micPackets(origin)==0,"stop or guide regression");
+        runOnMainSync(()->{app.disconnect("test");Pairing.forget(app);});
+    }
     private void verifyDuplex() throws Exception {
         check("ranchu".equals(android.os.Build.HARDWARE),"disposable emulator only");
         String origin="http://127.0.0.1:18861";
         if(origin.equals(Pairing.saved(app)))runOnMainSync(()->Pairing.forget(app));
         check(Pairing.saved(app).isEmpty(),"requires empty test pairing");
-        runOnMainSync(()->app.connect(origin+"/#"+"B".repeat(32)));
+        runOnMainSync(()->app.connect(origin+"/#"+(recovery?"H":"B").repeat(32)));
         awaitUi(()->app.live && app.talk.isEnabled() && app.link.canDuplex(),"missing duplex capability");
         startInPortrait();
         var link=app.link;
@@ -413,6 +462,7 @@ public final class LoginInstrument extends Instrumentation {
         awaitUi(()->bar.isShown() && mute.isEnabled() && !app.talk.isShown(),"duplex not ready");
         int press=app.heldPress;
         for(int i=0;i<30 && micPackets(origin)<3;i++)Thread.sleep(100);
+        if(recovery){verifyRecovery(origin,link,press,mute);return;}
         runOnMainSync(mute::performClick);
         awaitUi(()->mute.getText().equals(Language.tr("开麦")),"mute did not take effect");
         Thread.sleep(150);
@@ -675,7 +725,8 @@ public final class LoginInstrument extends Instrumentation {
             }
             if(duplex){
                 verifyDuplex();
-                result.putString("duplex","PASS two-way audio, rotate, mute, resume, space, vertical scroll, pointer, stop, reconnect, disconnect");
+                if(recovery)result.putString("recovery","PASS short gap, warning, voice resume, reconnect, mute and stop");
+                else result.putString("duplex","PASS two-way audio, rotate, mute, resume, space, vertical scroll, pointer, stop, reconnect, disconnect");
                 finish(Activity.RESULT_OK,result);
                 return;
             }

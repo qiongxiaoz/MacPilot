@@ -56,3 +56,11 @@ adbkey.pub
 bugreport-*.zip
 logcat*.txt
 device.local.*
+
+# Local signaling and per-phone discovery credentials, including copies
+*.auth
+*.auth.*
+*.device
+*.device.*
+direct-device
+direct-device.*

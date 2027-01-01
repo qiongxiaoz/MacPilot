@@ -50,11 +50,15 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.host.origin = str(self.client.make_url("/")).rstrip("/")
 
-    async def connect(self, path, method="resume", *, key=None):
+    async def connect(self, path, method="resume", *, key=None, voice_resume=None, voice_ack=False):
         ws = await self.client.ws_connect(path, origin=self.host.origin)
         key = key or self.key
         pub = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
         hello = dict(type=method, publicKey=base64.b64encode(pub).decode())
+        if voice_resume is not None:
+            hello["voiceResume"] = voice_resume
+            if voice_ack:
+                hello["voiceAck"] = True
         if method == "enroll":
             hello["token"] = self.host.auth.token
         await ws.send_json(hello)
@@ -523,6 +527,30 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
         self.assertTrue((self.scratch / "interrupted").exists())
         launch.assert_awaited_once()
 
+    async def test_rejoin_pending_project_hangup_never_restarts_task(self):
+        launch = self.persistent_project()
+        ws, offer = await self.connect("/codex-project", voice_resume="new")
+        self.assertEqual(offer.json()["type"], "project")
+        await ws.send_json({"type": "confirmProject", "history": True})
+        token = (await ws.receive_json(timeout=5))["voiceResume"]
+        for kind in ("history", "message", "task"):
+            self.assertEqual((await self.control(ws))["type"], kind)
+        call = self.host.codex_call
+        await ws.close()
+        await self.wait_until(lambda: call.link.waiting)
+        stale, error = await self.connect("/codex-project", voice_resume="a"*64)
+        self.assertEqual((error.type, error.data), (WSMsgType.CLOSE, 4004))
+        await stale.close()
+        ws, resumed = await self.connect("/codex-project", voice_resume=token)
+        self.assertEqual(offer.json(), resumed.json())
+        # The phone canceled while verifying the project, before re-enabling its microphone.
+        await ws.send_json({"type": "hangup"})
+        await self.wait_until(lambda: self.host.codex_device is None)
+        self.assertTrue(call.link.hung_up)
+        self.assertTrue((self.scratch / "interrupted").exists())
+        await ws.close()
+        launch.assert_awaited_once()
+
     async def test_project_revoke_while_disconnected_erases_history(self):
         launch = self.persistent_project()
         ws = await self.start_long_task()
@@ -537,6 +565,44 @@ class ToolsStreamTest(IsolatedAsyncioTestCase):
         self.assertEqual(await self.control(ws), dict(type="history", messages=[]))
         await ws.close()
         launch.assert_awaited_once()
+
+    async def test_read_only_rejoins_only_the_same_call_and_phone(self):
+        self.host.codex_enabled = True
+        self.host.auth.devices.remember(self.pub)
+        other = ec.generate_private_key(ec.SECP256R1())
+        self.host.auth.devices.remember(other.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+
+        async def fake(folder, *, persistent):
+            self.assertFalse(persistent)
+            return await asyncio.create_subprocess_exec(
+                sys.executable, "-u", "-c", VOICE_PEER, cwd=folder,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+
+        with patch("codex_voice.launch", new=AsyncMock(side_effect=fake)) as launch:
+            ws, ready = await self.connect("/codex-voice", voice_resume="new")
+            token = ready.json().get("voiceResume")
+            self.assertRegex(token or "", r"^[a-f0-9]{64}$")
+            call = self.host.codex_call
+            await ws.close()
+            await self.wait_until(lambda: call.link.waiting)
+            for key, resume, mode in ((other, token, "voice"), (self.key, "0"*64, "voice"),
+                                      (self.key, token, "project")):
+                rejected, error = await self.connect("/codex-"+mode, key=key, voice_resume=resume)
+                self.assertEqual((error.type, error.data), (WSMsgType.CLOSE, 4004))
+                await rejected.close()
+            ws, ready = await self.connect("/codex-voice", voice_resume=token, voice_ack=True)
+            self.assertIs(self.host.codex_call, call)
+            self.assertEqual(ready.json(), {"type": "ready", "voiceResume": token, "voiceAck": True})
+            await ws.send_bytes(bytes(1920))
+            self.assertEqual(await self.control(ws), {"type": "voiceAck"})
+            await ws.send_json({"type": "hangup"})
+            await self.wait_until(lambda: self.host.codex_device is None)
+            await ws.close()
+            stale, error = await self.connect("/codex-voice", voice_resume=token)
+            self.assertEqual((error.type, error.data), (WSMsgType.CLOSE, 4004))
+            await stale.close()
+            launch.assert_awaited_once()
 
     async def test_voice_native_audio_and_revocation(self):
         import math

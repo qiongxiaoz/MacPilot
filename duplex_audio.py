@@ -4,7 +4,7 @@ import os
 import struct
 import time
 
-from media import CAPTURE, HZ
+from media import CAPTURE, HZ, VIEW_TIMEOUT
 
 
 HELPER = CAPTURE.with_name("codex-audio")
@@ -20,6 +20,9 @@ class DuplexAudio:
         self.ready = False
         self.task = self.process = None
 
+    def video_fresh(self):
+        return time.monotonic() - self.session.last_ack < 1.5
+
     def available(self):
         host, session = self.host, self.session
         return bool(host.duplex_enabled and self.installed and session.voice.mode == "mobile"
@@ -28,12 +31,13 @@ class DuplexAudio:
                     and not host.done.is_set() and not session.finished.is_set()
                     and not host.codex_links and host.codex_device is None
                     and session.video and session.video.frames and session.acked
-                    and time.monotonic() - session.last_ack < 1.5
+                    and (self.video_fresh() or (self.press and session.voice.recoverable
+                         and time.monotonic() - session.last_ack < VIEW_TIMEOUT))
                     and not host.check_lock() and host.auth.devices.known(self.pub))
 
     def live(self):
         voice = self.session.voice
-        return self.press != 0 and voice.id == self.press and voice.clock() < voice.deadline and self.available()
+        return self.press != 0 and voice.id == self.press and voice.clock() < voice.expires and self.available()
 
     def start(self):
         self.press = self.session.voice.id
@@ -65,10 +69,17 @@ class DuplexAudio:
             captured, pcm = await pending.get()
             if not self.live():
                 return
-            if time.monotonic() - captured >= .060:
+            if self.session.voice.paused or time.monotonic() - captured >= .060:
                 continue
-            async with asyncio.timeout(.15):
-                await self.session.ws.send_bytes(header + pcm)
+            # A queued video frame may briefly hold the same ordered channel.
+            # Let one in-flight write drain. Pending speech remains bounded to 40 ms.
+            try:
+                async with asyncio.timeout(VIEW_TIMEOUT if self.session.voice.recoverable else .15):
+                    await self.session.ws.send_bytes(header + pcm)
+            except (OSError, RuntimeError):
+                if self.session.voice.recoverable and self.press:
+                    self.session.timeout()
+                raise
 
     async def run(self):
         state = "unavailable"
@@ -84,8 +95,13 @@ class DuplexAudio:
             self.session.send(type="duplex", press=self.press, state="ready")
             # Drain the gate and ready events in order before accepting the
             # microphone or putting the first binary packet on the socket.
-            async with asyncio.timeout(.35):
-                await self.session.outbox.join()
+            try:
+                async with asyncio.timeout(VIEW_TIMEOUT if self.session.voice.recoverable else .35):
+                    await self.session.outbox.join()
+            except TimeoutError:
+                if self.session.voice.recoverable and self.press:
+                    self.session.timeout()
+                raise
             if not self.live():
                 return
             self.ready = True
@@ -99,6 +115,8 @@ class DuplexAudio:
                     while self.live():
                         async with asyncio.timeout(3):
                             pcm = await proc.stdout.readexactly(PCM_BYTES)
+                        if self.session.voice.paused:
+                            continue  # Keep the tap alive but discard the silent interval.
                         if pending.full():
                             pending.get_nowait()
                         pending.put_nowait((time.monotonic(), pcm))
@@ -115,6 +133,10 @@ class DuplexAudio:
         except* (OSError, RuntimeError, TimeoutError):
             pass
         finally:
+            # The audio task can observe an expired lease before the monitor.
+            # Close as a network timeout before sending a terminal mic error.
+            if self.press and self.session.voice_timed_out():
+                self.session.timeout()
             self.stop(state)
             try:
                 if self.process:

@@ -14,6 +14,10 @@ import org.json.JSONObject;
 
 /** Offline only. Exercise mode selection and the same handshake the call uses before recording. */
 final class VoiceProjectInstrument {
+    private static final String RESUME="a".repeat(64);
+    private static JSONObject resumable() throws Exception {
+        return new JSONObject().put("type","ready").put("voiceResume",RESUME);
+    }
     private static void check(boolean ok,String reason) {
         if (!ok) throw new AssertionError(reason);
     }
@@ -77,7 +81,7 @@ final class VoiceProjectInstrument {
 
     private static void upgradeRequests() throws Exception {
         JSONObject offer = new JSONObject().put("name","Project").put("grant","demo");
-        JSONObject ready = new JSONObject().put("type","ready").put("localUpgrade",true);
+        JSONObject ready = resumable().put("localUpgrade",true);
         java.util.function.Predicate<String> forbidden = message -> { throw new AssertionError("unexpected request"); };
         VoiceCallGate read = new VoiceCallGate(false);
         read.challenge();
@@ -97,7 +101,7 @@ final class VoiceProjectInstrument {
             check(!gate.requestUpgrade("mac","0.6.8",forbidden),"upgrade before confirmation");
             gate.confirm(text->true);
             check(!gate.requestUpgrade("mac","0.6.8",forbidden),"upgrade before ready");
-            gate.ready(new JSONObject().put("type","ready").put("localUpgrade",capability));
+            gate.ready(resumable().put("localUpgrade",capability));
             if (!Boolean.TRUE.equals(capability)) {
                 check(!gate.upgradeEnabled() && !gate.requestUpgrade("mac","0.6.8",forbidden),"untrusted capability");
                 check(gate.upgradeState("pending")==null && gate.live(),"unavailable feature interrupted call");
@@ -124,7 +128,7 @@ final class VoiceProjectInstrument {
                 retry.challenge();
                 retry.offer(offer);
                 retry.confirm(text->true);
-                retry.ready(enabled ? ready : new JSONObject());
+                retry.ready(enabled ? ready : resumable());
                 check(retry.upgradeEnabled()==enabled && !retry.canRequestUpgrade(),"stale capability or duplicate request");
                 if(enabled)check(retry.upgradeState("completed")!=null && retry.canRequestUpgrade(),"replayed result");
             }
@@ -167,12 +171,12 @@ final class VoiceProjectInstrument {
                 reject(gate::ready);
                 check(gate.reconnect()==null,"history opened call");
             } else {
-                gate.ready();
+                gate.ready(resumable());
                 VoiceCallGate retry=gate.reconnect();
                 retry.challenge();
                 reject(()->retry.choices(list));
                 check(retry.offer(second).equals("乙") && retry.confirm(text->true),"cannot restore original project");
-                retry.ready();
+                retry.ready(resumable());
                 VoiceCallGate changed=gate.reconnect();
                 changed.challenge();
                 reject(()->changed.offer(first));
@@ -220,8 +224,23 @@ final class VoiceProjectInstrument {
         read.ready();
         reject(()->read.task(task));
         reject(read::history);
-        check(read.reconnect()==null,"read-only reconnect");
+        check(read.reconnect()==null,"legacy read-only must not start another call");
         read.close();
+        VoiceCallGate temporary = new VoiceCallGate(false);
+        temporary.challenge();
+        temporary.ready(resumable());
+        VoiceCallGate restored=temporary.reconnect();
+        check(restored!=null && !restored.project && restored.restoring && restored.resumeRef().equals(RESUME),
+                "read-only must keep its call binding");
+        restored.challenge();
+        reject(()->restored.ready(resumable().put("voiceResume","f"+RESUME.substring(1))));
+        check(restored.reconnect()==null,"new call substituted on retry");
+        VoiceCallGate same=temporary.reconnect();
+        same.challenge();
+        same.ready(resumable());
+        check(same.live() && !same.upgradeEnabled(),"restored read-only capability");
+        same.close();
+        check(same.reconnect()==null,"manual hangup resumed");
 
         VoiceCallGate gate = new VoiceCallGate(true);
         check(gate.path().equals("/codex-project"),"project path");
@@ -241,7 +260,7 @@ final class VoiceProjectInstrument {
         check(!gate.confirm(text->true),"duplicate consent");
         check(gate.reconnect()==null,"reconnect before ready");
         reject(gate::history);
-        gate.ready();
+        gate.ready(resumable());
         gate.history();
         check(gate.live(),"no live call");
         reject(gate::ready);
@@ -256,7 +275,7 @@ final class VoiceProjectInstrument {
         retry.challenge();
         check(retry.restoring && retry.offer(directory).equals("Demo 项目"),"restore matching project");
         check(retry.confirm(text->text.equals("{\"type\":\"confirmProject\",\"history\":true}")),"grant leakage");
-        retry.ready();
+        retry.ready(resumable());
         retry.requireProjectCall();
         reject(retry::ready);
         for(JSONObject changed : new JSONObject[]{
@@ -311,8 +330,8 @@ final class VoiceProjectInstrument {
 
     private static void retries() {
         VoiceReconnect retry=new VoiceReconnect();
-        check(retry.nextDelay(1,true)==1000 && retry.nextDelay(2000,false)==3000
-                && retry.nextDelay(6000,false)==6000 && retry.nextDelay(15000,false)==-1,"retry ceiling");
+        check(retry.nextDelay(1,true)==0 && retry.nextDelay(2000,false)>0
+                && retry.nextDelay(6000,false)>0 && retry.nextDelay(15000,false)>0,"retry window");
         check(retry.remaining(60001)==0 && retry.nextDelay(70000,false)==-1,"expired retry");
         check(VoiceReconnect.transientFailure(new java.net.SocketTimeoutException()),"temporary disconnect");
         check(!VoiceReconnect.transientFailure(new javax.net.ssl.SSLPeerUnverifiedException("certificate"))

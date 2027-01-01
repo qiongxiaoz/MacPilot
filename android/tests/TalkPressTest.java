@@ -58,9 +58,86 @@ public final class TalkPressTest {
         int plain=talk.begin(47000,47000,true);
         assert talk.hasMicRoom(4096) && !talk.hasMicRoom(4097);
         talk.setMuted(true);
-        assert !talk.muted() && talk.canSend(plain,talk.muteVersion());
+        assert !talk.muted() && !talk.canSend(plain,talk.muteVersion());
         assert !talk.denied(plain,0) && talk.blocksPointer();
+        assert talk.canSend(plain,talk.muteVersion());
         assert !talk.acceptsReply(active) && !talk.startDuplex(plain);
         System.out.println("PASS duplex grant, startup timeout, press isolation, duplicate ready, mute races and pointer gating");
+        pausedDuringDesktopJitter();
+        heldDuringJitter();
+        longCall();
+    }
+
+    private static void longCall() {
+        TalkPress talk=new TalkPress();
+        int p=talk.begin(100,100,true,true,true);
+        assert !talk.denied(p,0) && talk.startDuplex(p);
+        long last=100;
+        for(int tick=1;tick<=30001;tick++) {
+            boolean stalled=tick%1000==0;
+            long now=last+(stalled?1300:120);
+            talk.silence(now,last);
+            assert !talk.expired(now,last);
+            talk.tick(now,last,tick,tick-1,false,p);
+            assert talk.showPause(now)==stalled;
+            assert talk.canSend(p,talk.muteVersion())!=stalled;
+            if(!stalled)talk.captured(now);
+            assert !talk.recorderStalled(now);
+            last=now;
+        }
+        assert talk.end()==p;
+        System.out.println("PASS simulated hour with 30 heartbeat stalls");
+    }
+
+    private static void heldDuringJitter() {
+        TalkPress talk = new TalkPress();
+        int press=talk.begin(100,100,true,false,true);
+        assert !talk.canSend(press,talk.muteVersion()) && !talk.authorized(press);
+        assert !talk.retryStale(press+1);
+        assert talk.retryStale(press) && !talk.expired(600,100);
+        assert talk.paused() && !talk.showPause(1099) && talk.showPause(1100);
+        assert talk.takeRetry() && !talk.takeRetry();
+        assert !talk.denied(press,0) && talk.authorized(press);
+        assert !talk.retryStale(press);
+        talk.tick(1600,100,18,1,false,press);
+        assert talk.showPause(1600) && talk.paused() && !talk.canSend(press,talk.muteVersion());
+        talk.tick(1700,1600,19,18,false,press);
+        assert !talk.showPause(1700) && talk.canSend(press,talk.muteVersion());
+        talk.silence(2400,1700);
+        assert talk.end()==press && !talk.authorized(press);
+        talk.tick(2500,1700,20,19,false,press);
+        assert !talk.takeRetry() && !talk.canSend(press,talk.muteVersion());
+        int pending=talk.begin(3000,3000,true,false,true);
+        assert talk.retryStale(pending) && talk.expired(8000,7990);
+        talk.end();
+        assert !talk.takeRetry();
+        System.out.println("PASS grant required, stale request retry, held microphone and release");
+    }
+
+    private static void pausedDuringDesktopJitter() {
+        TalkPress talk = new TalkPress();
+        int press = talk.begin(1000,980,true,true,true);
+        assert !talk.denied(press,0) && talk.startDuplex(press);
+        int old = talk.muteVersion();
+        assert talk.canSend(press,old);
+        talk.silence(1350,1000);
+        assert !talk.expired(1350,1000);
+        assert !talk.canSend(press,old) && !talk.acceptsReply(press);
+        // Neither old queued replies nor a stale acknowledgment reopen either direction.
+        talk.tick(1500,1000,8,7,false,press);
+        talk.tick(1620,1500,9,7,false,press);
+        assert !talk.canSend(press,talk.muteVersion()) && !talk.acceptsReply(press);
+        talk.tick(1740,1620,10,9,false,press);
+        assert talk.canSend(press,talk.muteVersion()) && !talk.canSend(press,old);
+        assert talk.acceptsReply(press);
+        talk.tick(1860,1740,11,10,true,press);
+        assert !talk.canSend(press,talk.muteVersion());
+        talk.setMuted(true);
+        talk.tick(1980,1860,12,11,false,press);
+        assert talk.muted() && talk.acceptsReply(press) && !talk.canSend(press,talk.muteVersion());
+        talk.end();
+        talk.tick(2100,1980,13,12,false,press);
+        assert talk.id()==0 && !talk.canSend(press,talk.muteVersion());
+        System.out.println("PASS paused desktop duplex, fresh pong, mute and release");
     }
 }

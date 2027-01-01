@@ -77,22 +77,102 @@ public final class MainActivity extends Activity {
     int width=16,height=10;
     boolean chrome=true,live,floating;
     int heldPress;
-    int screenId,retries;
-    boolean foreground,wantsConnection;
+    int screenId;
+    boolean foreground;
+    private boolean audioPaused,backgroundPause;
+    private TextView stalled,voiceAfterRetry;
+    private final DesktopRecovery recovery=new DesktopRecovery();
     final RemoteLogin.ReturnCheck loginReturn=new RemoteLogin.ReturnCheck();
     boolean lockNotice;
     boolean loginRequested;
     boolean checkOnce;
     Boolean screenSharing,tailnet;
-    final Runnable retry=()->{if(wantsConnection && foreground && !live && !connecting)connect(null);};
-    void cancelRetry(){wantsConnection=false;retries=0;ui.removeCallbacks(retry);}
-    void scheduleRetry(){
-        if(!foreground || !wantsConnection || live || connecting || retries>=5 || Pairing.saved(this).isEmpty())return;
+    private boolean samePair(){
+        var saved=Pairing.prefs(this);
+        return recovery.matches(saved.getString("alias",""),Pairing.saved(this),saved.getString("pin",""));
+    }
+
+    private final Runnable retry=()->{
+        if(!foreground || live || connecting || link!=null || !recovery.pending())return;
+        if(!samePair() || lockNotice || desktop!=null){
+            leavePlayer(tr("已取消重连"));
+            return;
+        }
+        if(recovery.tools())connectTools(null);
+        else connect(null);
+    };
+    private final Runnable retryNotice=this::showRetry;
+
+    private void clearRetryTimers(){
         ui.removeCallbacks(retry);
-        int delay=Math.min(16,1<<retries++);
-        retryHint.setVisibility(View.VISIBLE);
-        retryHint.setText(tr("等待 ")+delay+tr(" 秒后重连 · 取消"));
-        ui.postDelayed(retry,delay*1000L);
+        ui.removeCallbacks(retryNotice);
+        if(retryHint!=null)retryHint.setVisibility(View.GONE);
+        clearStall();
+    }
+    void cancelRetry(){
+        backgroundPause=false;
+        recovery.cancel();
+        clearRetryTimers();
+    }
+    private void recovered(){
+        backgroundPause=false;
+        recovery.online();
+        clearRetryTimers();
+    }
+    private void scheduleRetry(boolean alreadyNotified){
+        ui.removeCallbacks(retry);
+        ui.removeCallbacks(retryNotice);
+        long now=Link.now(),delay=recovery.next(now,alreadyNotified);
+        if(!foreground)return;
+        if(recovery.untilNotice(now)==0)showRetry();
+        else ui.postDelayed(retryNotice,recovery.untilNotice(now));
+        ui.postDelayed(retry,delay);
+    }
+    private void showRetry(){
+        if(!foreground || !recovery.pending())return;
+        String progress=tr("正在重连…")+" ("+recovery.attempt()+")";
+        if(offline!=null){
+            if(offline.getVisibility()!=View.VISIBLE && codex!=null && codex.view.isShown())
+                toast(tr("连接已断开")+" · "+progress);
+            offline.setVisibility(View.VISIBLE);
+            connectionIssue.setText(progress);
+            reconnectButton.setVisibility(View.GONE);
+            returnHome.setText(tr("取消自动重连"));
+            updateRetryVoice();
+        }else{
+            dismissPilot();
+            help.setText(tr("连接已断开")+" · "+progress);
+            retryHint.setText(tr("取消自动重连"));
+            retryHint.setVisibility(View.VISIBLE);
+        }
+    }
+    private void updateRetryVoice(){
+        if(offline==null || voiceAfterRetry==null)return;
+        boolean enabled=recovery.voice()!=DesktopRecovery.Voice.OFF;
+        voiceAfterRetry.setVisibility(enabled?View.VISIBLE:View.GONE);
+        if(enabled)voiceAfterRetry.setText((recovery.voice()==DesktopRecovery.Voice.MUTED?
+                tr("恢复连接后保持静音"):tr("恢复连接后继续语音"))+" · "+tr("取消"));
+    }
+    private void clearStall(){
+        if(stalled==null)return;
+        if(stalled.getParent() instanceof ViewGroup parent)parent.removeView(stalled);
+        stalled=null;
+    }
+    private void showStall(){
+        clearStall();
+        if(!foreground || link==null || recovery.pending())return;
+        android.app.Dialog dialog=pilot!=null ? pilot.dialog : desktopText.dialog;
+        ViewGroup host=dialog==null ? root : dialog.findViewById(android.R.id.content);
+        if(host==null)return;
+        stalled=button(tr("连接中断，正在等待 Mac 响应")+" · "+tr("断开"),false,v->{
+            dismissPilot();
+            disconnect(tr("已断开"));
+        });
+        stalled.setBackground(bg(0xf5131b1e,16));
+        var layout=new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        layout.topMargin=dp(58);
+        host.addView(stalled,layout);
+        stalled.announceForAccessibility(stalled.getText());
     }
     double x=.5,y=.5,z=1;
     long lastView;
@@ -312,7 +392,7 @@ public final class MainActivity extends Activity {
             boolean canLaunch=canSignIn();
             if(canLaunch)actions.addView(button(tr("在 App 内登录 Mac"),true,v->confirmLogin()),lp(MATCH,dp(56),0));
             connectButton=button(lockNotice?tr("检查并重连"):tr("连接 Mac"),!canLaunch,v->{
-                if(connecting){cancelConnect();return;}
+                if(connecting || recovery.pending()){cancelConnect();return;}
                 cancelRetry();checkOnce=lockNotice;connect(null);
             });
             actions.addView(connectButton,lp(MATCH,dp(56),canLaunch?12:0));
@@ -352,7 +432,7 @@ public final class MainActivity extends Activity {
         help.setMinHeight(dp(42));
         home.addView(help,lp(MATCH,WRAP,10));
         if(!error.isEmpty())homeInfo(error);
-        retryHint=button(tr("取消自动重连"),false,v->{cancelRetry();showHome(tr("已取消重连"));});
+        retryHint=button(tr("取消自动重连"),false,v->cancelConnect());
         retryHint.setVisibility(View.GONE);
         home.addView(retryHint,lp(MATCH,WRAP,4));
         TextView language=button(Language.english()?"Language · EN":"语言 · 中文",false,v->chooseLanguage());
@@ -409,6 +489,7 @@ public final class MainActivity extends Activity {
     }
 
     void cancelConnect(){
+        dismissPilot();
         cancelRetry();
         if(link!=null){link.fail(tr("已取消连接"));link=null;}
         showHome(tr("已取消连接"));
@@ -566,6 +647,7 @@ public final class MainActivity extends Activity {
     void confirmHost(String raw){
         if(isFinishing() || isDestroyed() || connecting || live)return;
         try{
+            if(LanRefresh.handle(this,raw,()->connect(null)))return;
             String address=new Pairing(this,raw).origin;
             new android.app.AlertDialog.Builder(this).setTitle(tr("确认 Mac 地址"))
                 .setMessage(address+"\n"+(homeKnown?tr("连接成功后将替换已配对的 Mac。"):tr("请核对地址与本机生成的配对信息。")))
@@ -593,11 +675,6 @@ public final class MainActivity extends Activity {
         new Thread(()->{
             try {
                 String text=Gallery.read(getContentResolver(),data.getData());
-                var uri=java.net.URI.create(text);
-                if(uri.getHost()==null || uri.getRawUserInfo()!=null ||
-                   !("https".equals(uri.getScheme()) ||
-                    ("http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost()))))
-                    throw new IllegalArgumentException();
                 ui.post(()->{
                     if(isFinishing() || isDestroyed() || generation!=screenId)return;
                     homeInfo("");
@@ -644,20 +721,29 @@ public final class MainActivity extends Activity {
             .setNegativeButton(tr("继续观看"),null).show();
     }
     void connectTools(String raw) {
-        if(link!=null || live || connecting || desktop!=null)return;
-        cancelRetry();
+        if(link!=null || live || connecting || desktop!=null || isFinishing() || isDestroyed())return;
         connecting=true;
-        setConnecting(true);
-        help.setText(tr("正在连接工具…"));
         try {
-            link=new Link(new Pairing(this,raw),null,new Listener(++screenId));
+            Pairing pair=new Pairing(this,raw);
+            if(recovery.pending() && (!recovery.tools() || !recovery.matches(pair.alias,pair.origin,pair.pin))){
+                cancelConnect();
+                return;
+            }
+            if(!recovery.pending()){
+                recovery.bind(pair.alias,pair.origin,pair.pin,true);
+                setConnecting(true);
+                help.setText(tr("正在连接工具…"));
+            }
+            link=new Link(pair,null,new Listener(++screenId));
         } catch(RuntimeException invalid) {
+            cancelRetry();
             showHome(tr("请重新配对这台 Mac"));
         }
     }
 
     // Keep the existing surface, decoder, and paired desktop link mounted.
     private void openCodex(){
+        if(offline!=null && codex!=null){expandCodex();return;}
         if(!live || !foreground || link==null || !link.hasFrame() || pilot!=null)return;
         release();
         cancelPointer();
@@ -718,7 +804,8 @@ public final class MainActivity extends Activity {
         codex.view.setVisibility(View.GONE);
         updateCallMute();
         callBar.setVisibility(View.VISIBLE);
-        bars(!wide(),false);
+        callBar.bringToFront();
+        if(live)bars(!wide(),false);
     }
     void closeCodex(){
         if(codex==null)return;
@@ -730,8 +817,14 @@ public final class MainActivity extends Activity {
         voiceMode.setEnabled(true);
         CaptureSettings.apply(getWindow(),capture.allowed(CaptureSettings.Page.DESKTOP));
         if(live){layoutVideo();bars(true,false);}
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
+    private void dismissPilot(){
+        PilotPanel old=pilot;
+        pilot=null;
+        if(old!=null)old.dismiss();
+    }
     private void openPilot(boolean toolsOnly){
         Link current=link;
         if(current==null || pilot!=null || codex!=null)return;
@@ -740,9 +833,11 @@ public final class MainActivity extends Activity {
         PilotPanel panel=new PilotPanel(this,(action,value)->link==current ? current.pilot(action,value) : 0,toolsOnly);
         pilot=panel;
         panel.show(()->{
-            if(pilot==panel)pilot=null;
+            if(pilot!=panel)return;
+            pilot=null;
+            if(toolsOnly && recovery.pending()){cancelConnect();return;}
             if(link!=current)return;
-            if(toolsOnly)current.fail("");
+            if(toolsOnly){cancelRetry();current.fail("");}
             else if(live)bars(true);
         });
     }
@@ -752,12 +847,17 @@ public final class MainActivity extends Activity {
         if(raw!=null && raw.isBlank()){explain(help,tr("请先粘贴 Mac 生成的配对链接"),"pair");return;}
         final Pairing pair;
         try{pair=new Pairing(this,raw);}catch(RuntimeException e){
-            if(offline!=null)leavePlayer(tr("请重新配对这台 Mac"));else explain(help,tr("无效的配对链接"),"pair");
+            if(offline!=null || recovery.pending())leavePlayer(tr("请重新配对这台 Mac"));
+            else explain(help,tr("无效的配对链接"),"pair");
             return;
         }
         ui.removeCallbacks(retry);
         if(raw!=null)checkOnce=false;
-        wantsConnection=raw==null && !checkOnce;
+        if(recovery.pending() && (recovery.tools() || !recovery.matches(pair.alias,pair.origin,pair.pin))){
+            cancelConnect();
+            return;
+        }
+        if(!recovery.pending())recovery.bind(pair.alias,pair.origin,pair.pin,false);
         connecting=true;
         int generation=++screenId;
         if(offline!=null){
@@ -765,14 +865,14 @@ public final class MainActivity extends Activity {
             reconnectButton.setText(tr("正在重连…"));
             connectionIssue.setOnClickListener(null);
             connectionIssue.setClickable(false);
-            connectionIssue.setText(tr("正在等待 Mac 画面"));
+            if(!recovery.pending())connectionIssue.setText(tr("正在等待 Mac 画面"));
             try {link=new Link(pair,surface.getHolder().getSurface(),new Listener(generation));}
-            catch(RuntimeException e){showOffline(tr("请确认主机在线后重试"));}
+            catch(RuntimeException e){cancelRetry();showOffline(tr("请确认主机在线后重试"),false);}
             return;
         }
         CaptureSettings.apply(getWindow(),capture.allowed(CaptureSettings.Page.DESKTOP)
             && (!homeKnown || capture.allowed(CaptureSettings.Page.HOME)));
-        setConnecting(true);
+        if(!recovery.pending())setConnecting(true);
         // Decode behind the opaque home screen. Keep it mounted across retries.
         surface=new SurfaceView(this);
         SurfaceView target=surface;
@@ -781,7 +881,7 @@ public final class MainActivity extends Activity {
             public void surfaceCreated(SurfaceHolder holder){
                 if(screenId!=generation || link!=null) return;
                 try {link=new Link(pair,holder.getSurface(),new Listener(generation));}
-                catch(RuntimeException e){ui.post(()->{if(screenId==generation){endLogin();showHome(tr("无法连接，请检查配对信息。"));}});}
+                catch(RuntimeException e){ui.post(()->{if(screenId==generation){cancelRetry();endLogin();showHome(tr("无法连接，请检查配对信息。"));}});}
             }
             public void surfaceChanged(SurfaceHolder h,int fmt,int w,int hgt){}
             public void surfaceDestroyed(SurfaceHolder h){
@@ -798,7 +898,8 @@ public final class MainActivity extends Activity {
         root.addView(pointer,MATCH,MATCH);
         connecting=false;
         live=true;
-        CaptureSettings.apply(getWindow(),capture.allowed(CaptureSettings.Page.DESKTOP));
+        // An ongoing project call keeps its stricter screen-capture policy.
+        if(codex==null)CaptureSettings.apply(getWindow(),capture.allowed(CaptureSettings.Page.DESKTOP));
         if(offline!=null){
             root.removeView(offline);
             offline=null;
@@ -810,7 +911,7 @@ public final class MainActivity extends Activity {
         immersive(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ui.removeCallbacks(focusTimeout);
-        liveMic=duplexMode=duplexReady=duplexMuted=duplexFocusPaused=false;
+        audioPaused=liveMic=duplexMode=duplexReady=duplexMuted=duplexFocusPaused=false;
         rotationUntil=0;
         showMenu=false;
         topShade=new View(this);
@@ -935,6 +1036,12 @@ public final class MainActivity extends Activity {
         gestures();
         layoutVideo();
         bars(!floating,false);
+        if(codex!=null){
+            desktopTools.setEnabled(false);
+            voiceMode.setEnabled(false);
+            callBar.bringToFront();
+            codex.view.bringToFront();
+        }
     }
 
     final class Listener implements Link.UI {
@@ -942,7 +1049,7 @@ public final class MainActivity extends Activity {
         Listener(int id){generation=id;}
         void post(Runnable action){ui.post(()->{if(generation==screenId)action.run();});}
         public void locked(Boolean sharing,Boolean privateNetwork,String verified,String peer){post(()->{
-            if(pilot!=null)pilot.dismiss();
+            dismissPilot();
             boolean requested=loginRequested;
             loginRequested=false;
             verifiedPeer=peer;
@@ -958,37 +1065,77 @@ public final class MainActivity extends Activity {
         public void toolsReady(){post(()->{
             if(!connecting || link==null)return;
             if(!foreground){link.fail("");return;}
+            if(!samePair()){cancelConnect();return;}
+            dismissPilot();
+            recovered();
             connecting=false;lockNotice=false;
             openPilot(true);
         });}
         public void firstFrame(){post(()->{
             if(!connecting || link==null || !link.hasFrame() || !foreground)return;
             loginRequested=false;lockNotice=false;checkOnce=false;screenSharing=null;tailnet=null;
-            wantsConnection=true;retries=0;
+            if(!samePair()){cancelConnect();return;}
+            recovered();
             showPlayer();
             if(desktop!=null) desktop.firstFrame();
         });}
         public void size(int w,int h){
             post(()->{width=w;height=h;layoutVideo();});
         }
+        public void paused(boolean paused){post(()->{
+            if(paused)showStall();else clearStall();
+        });}
+        public void audioPaused(int press,boolean paused){post(()->{
+            if(!live || heldPress!=press || press==0)return;
+            audioPaused=paused;
+            styleTalk();
+        });}
         public void finish(String reason,boolean rejected){post(()->{
-            if(pilot!=null)pilot.dismiss();
+            Link lost=link;
             link=null;
-            if(rejected) {
+            boolean notified=stalled!=null;
+            clearStall();
+            if(rejected){
                 cancelRetry();verifiedOrigin=null;lockNotice=false;
             }
             if(desktop!=null && desktop.checking()){
+                dismissPilot();
                 cancelRetry();endLogin();
                 verifiedOrigin=verifiedPeer=null;
                 showHome(tr("已关闭登录会话。")+reason);
                 return;
             }
-            boolean interrupted=(live || offline!=null) && wantsConnection && foreground && !lockNotice && !rejected
-                && !Pairing.saved(MainActivity.this).isEmpty();
-            if(desktop!=null){cancelRetry();endLogin();}
-            if(interrupted){showOffline(reason);return;}
-            showHome(reason);
-            scheduleRetry();
+            boolean paired=!rejected && !lockNotice && !checkOnce && samePair();
+            boolean interrupted=paired && foreground && (live || offline!=null);
+            boolean retryable=paired && desktop==null && lost!=null && (backgroundPause || lost.mayRecover());
+            backgroundPause=false;
+            if(desktop!=null)endLogin();
+            if(retryable){
+                if(live && heldPress!=0){
+                    boolean granted=foreground && hasWindowFocus() && !duplexFocusPaused && liveMic
+                            && lost.mayResumeMic(heldPress)
+                            && duplexMode==lost.resumeMicDuplex(heldPress);
+                    recovery.interruptedVoice(granted,duplexMode,duplexMuted || (granted && lost.resumeMuted(heldPress)));
+                }
+                if(pilot!=null){
+                    if(recovery.tools() && foreground)pilot.pauseVoice();
+                    else dismissPilot();
+                }
+                if(interrupted)showOffline(reason,true);
+                else {
+                    ++screenId;
+                    if(live || offline!=null)showHome("");
+                    else if(surface!=null){root.removeView(surface);surface=null;}
+                    connecting=false;
+                    if(!recovery.pending())setConnecting(true);
+                }
+                scheduleRetry(notified);
+                return;
+            }
+            dismissPilot();
+            cancelRetry();
+            if(interrupted)showOffline(reason,false);
+            else showHome(reason);
         });}
         public void rect(double cx,double cy,double zoom){post(()->{
             // A reply to an earlier pinch must not overwrite the queued final zoom.
@@ -1041,28 +1188,32 @@ public final class MainActivity extends Activity {
                 if(hasMenu!=showMenu){showMenu=hasMenu;PlayerChrome.button(status,"menu",hasMenu);}
                 String input=tr("电平  ")+Math.max(0,Math.min(100,(int)(level*100L/32768)))+"%";
                 modeText.setText(active?input:width+" × "+height);
-                details.setText(String.format(Locale.ROOT,"%d fps  ·  %.1f×",fps,z));
+                String route=link==null?"":link.route();
+                details.setText((route.isEmpty()?"":route+" · ")+String.format(Locale.ROOT,"%d fps  ·  %.1f×",fps,z));
                 if(changed || enabled!=talk.isEnabled()){
                     if(!enabled || mode.equals("meter")){release();liveMic=duplexMode=false;}
                     layoutVideo();
                 }
                 if(heldPress!=0 && mode.equals("meter"))talk.setText(input);
+                resumeVoice();
             });
         }
     }
-    // Keep the video surface mounted, with no gestures, mic or controls
-    // until an explicit reconnect has decoded its own first frame.
-    void showOffline(String reason){
+    // Keep the last video frame, but invalidate all gestures, text and mic actions.
+    // During the grace period no card is shown and the old controls cannot send.
+    private void showOffline(String reason,boolean retrying){
         if(voicePicker!=null)voicePicker.dismiss();
-        closeCodex();
+        // Codex calls use a separate logical channel and manage their own reconnects.
+        if(!retrying || codex==null || !codex.ongoing())closeCodex();
         removePointer();
         ++screenId;
-        cancelRetry();
+        ui.removeCallbacks(focusTimeout);
+        audioPaused=liveMic=duplexMode=duplexReady=duplexMuted=duplexFocusPaused=false;
         live=connecting=controlling=false;
         heldPress=0;
         audio="off";
         ui.removeCallbacks(hide);ui.removeCallbacks(finalView);
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(codex==null)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         clearIssue();
         if(offline==null){
             root.setOnTouchListener(null);
@@ -1081,21 +1232,60 @@ public final class MainActivity extends Activity {
             reconnectButton=button(tr("重新连接"),true,v->{if(!connecting && offline!=null)connect(null);});
             returnHome=button(tr("返回首页"),false,v->leavePlayer(tr("已返回首页")));
             card.addView(reconnectButton,lp(MATCH,WRAP,18));
+            voiceAfterRetry=button("",false,v->{recovery.stopVoice();updateRetryVoice();});
+            voiceAfterRetry.setVisibility(View.GONE);
+            card.addView(voiceAfterRetry,lp(MATCH,WRAP,8));
             card.addView(returnHome,lp(MATCH,WRAP,8));
             offline.addView(card,new FrameLayout.LayoutParams(Math.min(dp(320),
                 Math.min(root.getWidth(),root.getHeight())-dp(24)),WRAP,Gravity.CENTER));
             root.addView(offline,MATCH,MATCH);
         }
+        if(retrying){
+            if(codex!=null){
+                callBar.bringToFront();
+                codex.view.bringToFront();
+            }
+            if(!recovery.pending())offline.setVisibility(View.INVISIBLE);
+            connectionIssue.setOnClickListener(null);
+            connectionIssue.setClickable(false);
+            return;
+        }
+        offline.setVisibility(View.VISIBLE);
         explain(connectionIssue,reason,"offline");
+        voiceAfterRetry.setVisibility(View.GONE);
+        returnHome.setText(tr("返回首页"));
+        reconnectButton.setVisibility(View.VISIBLE);
         reconnectButton.setEnabled(true);
         reconnectButton.setText(tr("重新连接"));
     }
     void leavePlayer(String reason){
+        dismissPilot();
         cancelRetry();endLogin();
         if(link!=null){link.fail(reason);link=null;}
         showHome(reason);
     }
+    private void resumeVoice(){
+        if(recovery.voice()==DesktopRecovery.Voice.OFF || link==null || !link.videoConfirmed())return;
+        // Wait until the Mac has seen the new decoder's first frame acknowledgement.
+        // Re-check local consent and host capabilities; never request a permission on recovery.
+        DesktopRecovery.Voice voice=recovery.takeVoice(samePair() && foreground && hasWindowFocus()
+                && live && link!=null && link.hasFrame() && !audio.equals("off") && !audio.equals("meter")
+                && heldPress==0 && pilot==null && codex==null && desktop==null && voicePicker==null
+                && !desktopText.open() && !controlling && !duplexFocusPaused
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED);
+        if(voice==DesktopRecovery.Voice.OFF)return;
+        boolean duplex=voice!=DesktopRecovery.Voice.OPEN;
+        if(duplex && !link.canDuplex())return;
+        boolean muted=voice==DesktopRecovery.Voice.MUTED;
+        int press=link.down(duplex,muted);
+        if(press==0){problem(tr("语音已暂停，请检查连接和麦克风权限。"),"sound");return;}
+        heldPress=press;
+        recovery.armVoice();
+        liveMic=true;duplexMode=duplex;duplexMuted=muted;
+        updateVoiceMode();styleTalk();bars(false,false);
+    }
     void startVoice(){
+        recovery.stopVoice();
         if(desktopText.open())return;
         desktopText.close();
         cancelPointer();
@@ -1110,11 +1300,15 @@ public final class MainActivity extends Activity {
         }
         heldPress=link.down(duplexMode);
         if(heldPress==0){problem(tr("连接尚未就绪。请等待桌面画面载入后启动语音。"),"sound");return;}
+        if(liveMic)recovery.armVoice();
         ui.removeCallbacks(hide);
         styleTalk();
         bars(false,false);
     }
     void release() {
+        recovery.stopVoice();
+        updateRetryVoice();
+        audioPaused=false;
         if(link!=null)link.release();
         ui.removeCallbacks(focusTimeout);
         duplexReady=duplexMuted=duplexFocusPaused=false;
@@ -1205,7 +1399,7 @@ public final class MainActivity extends Activity {
         talk.setVisibility(enabled && codex==null && !duplexActive() ? View.VISIBLE:View.GONE);
         duplexBar.setVisibility(duplexActive()?View.VISIBLE:View.GONE);
         if(duplexActive()){
-            duplexStatus.setText(!duplexReady?tr("连接中…"):duplexMuted?tr("已静音"):tr("双向"));
+            duplexStatus.setText(audioPaused?tr("语音已暂停"):!duplexReady?tr("连接中…"):duplexMuted?tr("已静音"):tr("双向"));
             duplexStatus.setClickable(floating);
             duplexStatus.setContentDescription(duplexStatus.getText()+(floating?" · "+tr("换边"):""));
             duplexMute.setEnabled(duplexReady);
@@ -1213,6 +1407,7 @@ public final class MainActivity extends Activity {
         }
         String label=duplexMode?tr("开启双向语音"):liveMic ? (sending?tr("语音传输中 · 静音"):tr("开启麦克风")) :
             sending?tr("松开停止"):audio.equals("meter")?tr("按住测音"):tr("按住说话");
+        if(sending && audioPaused)label=tr("语音已暂停")+" · "+tr("停止");
         boolean iconOnly=floating && !sending;
         talk.setText(iconOnly?"":label);
         talk.setContentDescription(label);
@@ -1544,6 +1739,8 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
         if(!focus){
+            recovery.stopVoice();
+            updateRetryVoice();
             if(!desktopText.open())desktopText.close();
             cancelPointer();
             // Android can drop focus during rotation. Cut the microphone immediately,
@@ -1559,6 +1756,7 @@ public final class MainActivity extends Activity {
                 ui.removeCallbacks(focusTimeout);
                 duplexFocusPaused=false;
                 link.setDuplexMuted(duplexMuted);
+                recovery.armVoice();
             }
         }
     }
@@ -1574,16 +1772,23 @@ public final class MainActivity extends Activity {
         if(connecting && link!=null && link.hasFrame())new Listener(screenId).firstFrame();
         if(loginReturn.consume(Pairing.saved(this)) && !live && !connecting) {
             cancelRetry();checkOnce=true;connect(null);
-        } else if(wantsConnection && !live && !connecting) scheduleRetry();
+        } else if(recovery.pending() && !live) {
+            ui.removeCallbacks(retryNotice);
+            ui.postDelayed(retryNotice,recovery.untilNotice(Link.now()));
+            if(!connecting && !ui.hasCallbacks(retry))ui.post(retry);
+        }
     }
     @Override protected void onStop(){
         closeCodex();
-        if(pilot!=null)pilot.dismiss();
-        foreground=false;loginReturn.background();verifiedOrigin=verifiedPeer=null;ui.removeCallbacks(retry);
-        if(desktop!=null){cancelRetry();endLogin();}
+        dismissPilot();
+        foreground=false;loginReturn.background();verifiedOrigin=verifiedPeer=null;
+        clearRetryTimers();
+        if(desktop!=null || recovery.tools()){cancelRetry();endLogin();}
         if(offline!=null)leavePlayer(tr("已暂停连接"));
-        else if (link!=null)link.fail(tr("已暂停，返回后会自动重连。"));
-        else if(connecting)showHome(tr("已暂停连接"));
+        else if(link!=null){
+            backgroundPause=samePair() && !lockNotice && !checkOnce;
+            link.fail(tr("已暂停，返回后会自动重连。"));
+        } else if(connecting){cancelRetry();showHome(tr("已暂停连接"));}
         super.onStop();
     }
     @Override protected void onDestroy(){closeCodex();if(pilot!=null)pilot.dismiss();removePointer();endLogin();screenId++;disconnect(tr("已断开"));super.onDestroy();}
@@ -1594,7 +1799,7 @@ public final class MainActivity extends Activity {
             else openCodex();
         }else if(offline!=null)leavePlayer(tr("已返回首页"));
         else if(live)requestDisconnect();
-        else if(connecting)cancelConnect();
+        else if(connecting || recovery.pending())cancelConnect();
         else super.onBackPressed();
     }
 }

@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import sqlite3
 import tempfile
 import time
@@ -493,6 +494,8 @@ async def serve(host, ws, pub, method, *, development=False, history_only=False)
     async def monitor():
         while True:
             check()
+            if call and call.link.waiting and not call.link.hung_up:
+                call.link.check_rejoin()
             if time.monotonic() - started >= 1800 and not (call and call.history):
                 raise CallError("timeout")
             await asyncio.sleep(.25)
@@ -533,6 +536,15 @@ async def serve(host, ws, pub, method, *, development=False, history_only=False)
         await ws.close(code=4003)
         return ws
     old = host.codex_call
+    ref = getattr(ws, "voice_resume", None)
+    restoring = ref is not None and ref != "new"
+    if restoring:
+        # A dropped call must never be turned into a fresh call, even after a host restart.
+        if (history_only or not old or old.link.finished or old.link.hung_up or host.codex_device != pub
+                or development != (old.project is not None) or not old.link.resume_key
+                or not secrets.compare_digest(ref, old.link.resume_key)):
+            await ws.close(code=4004)
+            return ws
     if old and old.link.finished and host.codex_device == pub:
         # A same-phone redial can arrive while the last frames are being committed.
         try:
@@ -543,10 +555,15 @@ async def serve(host, ws, pub, method, *, development=False, history_only=False)
         if not allowed():
             await ws.close(code=4003)
             return ws
+        # A different paired phone can claim the desktop during the finalization wait.
+        if getattr(host, "device", None) not in (None, pub):
+            await ws.close(code=1013)
+            return ws
     if host.codex_device is not None:
         old = host.codex_call
-        if (development and not history_only and old and old.history and old.project
-                and host.codex_device == pub and old.link.waiting):
+        legacy = (ref is None and development and not history_only and old and old.history
+                  and old.project and not old.link.resume_key)
+        if (restoring or legacy) and host.codex_device == pub and old.link.waiting:
             project = old.project
             try:
                 check()

@@ -9,8 +9,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
@@ -47,11 +45,7 @@ final class FileTransfer extends WebSocketListener {
     }
 
     void start() {
-        OkHttpClient client = pairing.pin.isEmpty() ? Link.HTTP :
-                LanIdentity.client(Link.HTTP,pairing.uri,pairing.pin);
-        Request req = new Request.Builder().url(pairing.origin+"/files")
-                .header("Origin",pairing.origin).build();
-        socket = client.newWebSocket(req,this);
+        socket = MacSockets.connect(pairing,"/files",this);
     }
 
     private static void closeStream(Closeable stream) {

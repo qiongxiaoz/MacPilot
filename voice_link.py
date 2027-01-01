@@ -1,6 +1,7 @@
-"""A paired phone can rejoin its own live development call after brief network loss."""
+"""A paired phone can rejoin its own live call after brief network loss."""
 import asyncio
 import json
+import secrets
 
 from aiohttp import WSMsgType
 
@@ -38,9 +39,11 @@ async def choose_project(ws, projects):
     raise CallError("project")
 
 
-async def confirm(ws, project):
+async def confirm(ws, project, *, rejoining=False):
     await ws.send_json(dict(type="project", name=project.root.name, grant=project.grant))
     fields = await project_reply(ws)
+    if rejoining and fields == {"type": "hangup"}:
+        return None
     if fields == {"type": "confirmProject"}:
         return False  # 0.6.5: no transcript consent or automatic reconnection
     if fields != {"type": "confirmProject", "history": True} or fields["history"] is not True:
@@ -55,7 +58,12 @@ class PhoneLink:
         self.socket = ws
         self.project = project
         self.history = history
+        self.resume_key = (secrets.token_hex(32) if getattr(ws, "voice_resume", None) == "new"
+                           and (project is None or history) else None)
+        self.next_ack = 0.
         self.waiting = False
+        self.deadline = 0.
+        self.retained_allowed = None
         self.attaching = False
         self.finished = False
         self.hung_up = False
@@ -68,6 +76,11 @@ class PhoneLink:
 
     async def ready(self, ws):
         ready = {"type": "ready"}
+        if self.resume_key:
+            ready["voiceResume"] = self.resume_key
+            if getattr(ws, "voice_ack", False):
+                ready["voiceAck"] = True
+                self.next_ack = 0.
         if self.local_upgrade:
             ready["localUpgrade"] = True
         await ws.send_json(ready)
@@ -80,22 +93,34 @@ class PhoneLink:
             if self.recovering:
                 await ws.send_json({"type": "recovering"})
 
+    def check_rejoin(self):
+        if self.finished or self.hung_up or not self.waiting or asyncio.get_running_loop().time() >= self.deadline:
+            raise CallError("closed")
+        if self.retained_allowed and not self.retained_allowed():
+            raise CallError("disabled")
+
     async def rejoin(self, ws, check):
         if not self.waiting or self.attaching or self.finished:
             await ws.close(code=1013)
             return
         self.attaching = True
         try:
-            if not await confirm(ws, self.project):
-                raise CallError("project")
+            self.check_rejoin()
+            if self.project:
+                confirmed = await confirm(ws, self.project, rejoining=True)
+                if confirmed is None:
+                    self.hung_up = True
+                    self.resume.set()
+                    return
+                if not confirmed:
+                    raise CallError("project")
             check()
-            if self.finished or not self.waiting:
-                raise CallError("closed")
+            self.check_rejoin()
             await self.ready(ws)
             check()
-            if self.finished or not self.waiting:
-                raise CallError("closed")
+            self.check_rejoin()
             self.socket = ws
+            self.retained_allowed = None
             self.waiting = False
             self.released = asyncio.Event()
             self.resume.set()
@@ -109,6 +134,7 @@ class PhoneLink:
             return
         self.socket = None
         self.resume.clear()
+        self.deadline = asyncio.get_running_loop().time() + self.GRACE
         self.waiting = True
         self.released.set()
         if not ws.closed:
@@ -135,7 +161,7 @@ class PhoneLink:
                 else:
                     await ws.send_json(value)
         except (ConnectionError, TimeoutError):
-            if not self.history:
+            if not self.history and not self.resume_key:
                 raise
             await self.disconnect(ws)
 
@@ -143,13 +169,14 @@ class PhoneLink:
         await self.send(data, binary=True)
 
     async def microphone(self, call):
-        while True:
+        while not self.hung_up:
             ws = self.socket
             if ws is None:
-                if not self.history or not call.live.is_set():
+                if not (self.history or self.resume_key) or not call.live.is_set():
                     return
                 try:
-                    await asyncio.wait_for(self.resume.wait(), self.GRACE)
+                    async with asyncio.timeout_at(self.deadline):
+                        await self.resume.wait()
                 except TimeoutError:
                     raise CallError("timeout") from None
                 continue
@@ -160,7 +187,7 @@ class PhoneLink:
             if self.socket is not ws:
                 continue
             if msg is None or msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING, WSMsgType.ERROR):
-                if not self.history or not call.live.is_set():
+                if not (self.history or self.resume_key) or not call.live.is_set():
                     return
                 await self.disconnect(ws)
                 continue
@@ -177,6 +204,13 @@ class PhoneLink:
                 raise CallError("format")
             if call.media.is_set() and self.socket is ws:
                 call.peer.mic.push(msg.data)
+            # Muting sends zero samples, so a quiet conversation is still live.
+            # Acknowledge at most four times a second on this authenticated stream.
+            if self.resume_key and getattr(ws, "voice_ack", False):
+                now = asyncio.get_running_loop().time()
+                if now >= self.next_ack:
+                    self.next_ack = now + .25
+                    await self.send({"type": "voiceAck"})
 
     async def finish(self, error=None):
         self.finished = True

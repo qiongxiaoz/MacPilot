@@ -20,7 +20,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.*;
-import java.util.concurrent.TimeUnit;
 import okhttp3.*;
 import okio.ByteString;
 import org.json.JSONObject;
@@ -41,6 +40,26 @@ final class CodexVoicePanel {
     private AlertDialog projectDialog, upgradeDialog;
     private CallSession current;
     boolean visible;
+    private boolean noticeShown;
+    private final Runnable recoveryNotice = new Runnable() {
+        @Override public void run() {
+            CallSession call=current;
+            if(!visible || call==null || (call.gate.live() && !call.mediaRecovering && !call.stalled))return;
+            if(!noticeShown && desktop!=null) {
+                if(!call.gate.live())collapse.setText(tr("取消并返回桌面"));
+                desktop.expandCodex();
+            }
+            noticeShown=true;
+            String detail="";
+            if(!call.gate.live()) {
+                long remaining=call.retry.remaining(SystemClock.elapsedRealtime());
+                detail=" · "+((VoiceReconnect.GRACE_MS-remaining)/1000)+"s / 60s";
+                status.postDelayed(this,1000);
+            }
+            status.setText((!call.gate.live() ? tr("连接中断，正在重连…") :
+                    call.stalled ? tr("连接中断，正在等待 Mac 响应") : tr("正在恢复语音…"))+detail);
+        }
+    };
     private final Runnable timeout = () -> {
         CallSession call = current;
         if (call == null || call.gate.live()) return;
@@ -238,6 +257,7 @@ final class CodexVoicePanel {
     }
 
     boolean connected(){return current!=null && current.gate.live();}
+    boolean ongoing(){return current!=null && (current.gate.live() || current.gate.restoring);}
     boolean muted(){return current!=null && current.muted;}
     void toggleMute(){if(connected())mute.performClick();}
 
@@ -263,10 +283,14 @@ final class CodexVoicePanel {
         if (limit<=0) { end(call,tr("语音连接中断，请重新连接")); return; }
         try {
             if(call.pair==null) call.pair = new Pairing(app,null);
-            Pairing p=call.pair;
-            OkHttpClient client=p.pin.isEmpty()?Link.HTTP:LanIdentity.client(Link.HTTP,p.uri,p.pin);
-            Request req=new Request.Builder().url(p.origin+call.gate.path()).header("Origin",p.origin).build();
-            call.socket=client.newBuilder().pingInterval(8,TimeUnit.SECONDS).build().newWebSocket(req,call);
+            if(call.gate.restoring) {
+                if(!call.pair.canResume()) {end(call,tr("请重新连接 Mac"));return;}
+                if(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+                    end(call,tr("通话需要麦克风权限"));
+                    return;
+                }
+            }
+            call.socket=MacSockets.connect(call.pair,call.gate.path(),call);
             armTimeout(limit);
         } catch(Exception ex){end(call,tr("请重新连接 Mac"));}
     }
@@ -279,7 +303,9 @@ final class CodexVoicePanel {
     private void retry(CallSession previous) {
         if (current!=previous) return;
         VoiceCallGate gate = previous.gate.reconnect();
-        int delay = previous.retry.nextDelay(SystemClock.elapsedRealtime(), previous.gate.live());
+        long now=SystemClock.elapsedRealtime();
+        boolean first=previous.gate.live();
+        int delay = previous.retry.nextDelay(now,first);
         if (gate==null || !visible || app.isFinishing() || app.isDestroyed() || delay<0) {
             end(previous,tr("语音连接中断，请重新连接"));
             return;
@@ -294,11 +320,10 @@ final class CodexVoicePanel {
         next.muted=previous.muted;
         current=next;
         mute.setEnabled(false);
-        if(desktop!=null){
-            collapse.setText(tr("取消并返回桌面"));
-            desktop.expandCodex();
+        if(first){
+            status.removeCallbacks(recoveryNotice);
+            status.postDelayed(recoveryNotice,next.retry.noticeAfter(now));
         }
-        status.setText(tr("连接中断，正在重连…"));
         status.postDelayed(reconnect,delay);
     }
 
@@ -437,6 +462,8 @@ final class CodexVoicePanel {
         if(current!=call)return;
         current=null;
         call.shutdown(true);
+        status.removeCallbacks(recoveryNotice);
+        noticeShown=false;
         status.removeCallbacks(reconnect);
         status.removeCallbacks(timeout);
         if(projectDialog!=null){projectDialog.dismiss();projectDialog=null;}
@@ -467,12 +494,35 @@ final class CodexVoicePanel {
             this.gate=gate;
             this.retry=retry;
         }
-        volatile boolean closed, muted;
+        volatile boolean closed, muted, signed;
+        boolean mediaRecovering,stalled;
+        final VoiceReconnect.Heartbeat heartbeat=new VoiceReconnect.Heartbeat();
+        private final Runnable watchHeartbeat=new Runnable() {
+            @Override public void run(){
+                if(current!=CallSession.this || closed || !gate.live())return;
+                long now=SystemClock.elapsedRealtime();
+                if(heartbeat.expired(now)){
+                    disconnected();
+                    return;
+                }
+                boolean late=heartbeat.stalled(now);
+                if(stalled!=late){
+                    stalled=late;
+                    status.removeCallbacks(recoveryNotice);
+                    if(stalled)player.clear();
+                    if(stalled || mediaRecovering)recoveryNotice.run();
+                    else {noticeShown=false;status.setText(activeStatus());}
+                }
+                status.postDelayed(this,100);
+            }
+        };
         private final VoiceReplyStream player = new VoiceReplyStream(this::playbackFailed);
         void shutdown(boolean hangup) {
             closed=true;
+            status.removeCallbacks(watchHeartbeat);
             if(socket!=null) {
-                if(hangup && gate.live()) socket.send("{\"type\":\"hangup\"}");
+                if(hangup && (gate.live() || (gate.restoring && signed)))
+                    socket.send("{\"type\":\"hangup\"}");
                 socket.close(1000,null);
             }
             gate.close();
@@ -498,7 +548,13 @@ final class CodexVoicePanel {
             app.runOnUiThread(()->end(this,text));
         }
         @Override public void onOpen(WebSocket ws,Response response){
-            try {if(!closed)ws.send(pair.hello());}
+            try {
+                if(closed)return;
+                JSONObject hello=new JSONObject(pair.hello());
+                String ref=gate.resumeRef();
+                if(ref!=null)hello.put("voiceResume",ref).put("voiceAck",true);
+                if(!ws.send(hello.toString()))disconnected();
+            }
             catch(Exception e){fail(tr("请重新连接 Mac"));}
         }
         @Override public void onMessage(WebSocket ws,String raw){
@@ -508,7 +564,8 @@ final class CodexVoicePanel {
                 String type=m.getString("type");
                 if(type.equals("challenge")){
                     gate.challenge();
-                    ws.send(pair.sign(m.getString("nonce")));
+                    signed=ws.send(pair.sign(m.getString("nonce")));
+                    if(!signed)disconnected();
                 } else if(type.equals("projects")){
                     String[] names=gate.choices(m.getJSONArray("projects"));
                     app.runOnUiThread(()->chooseProject(this,names));
@@ -517,16 +574,24 @@ final class CodexVoicePanel {
                     app.runOnUiThread(()->confirmProject(this,name));
                 } else if(type.equals("ready")){
                     gate.ready(m);
+                    boolean acknowledged=Boolean.TRUE.equals(m.opt("voiceAck"));
+                    if(acknowledged)heartbeat.received(SystemClock.elapsedRealtime());
                     player.start();
                     app.runOnUiThread(()->{
                         if(current!=this || closed)return;
                         status.removeCallbacks(timeout);
+                        status.removeCallbacks(recoveryNotice);
+                        noticeShown=false;
                         status.setText(activeStatus());
                         mute.setEnabled(true);
                         if(collapse!=null)collapse.setText(tr("收起通话，查看桌面"));
                         showUpgrade(this,null);
                         new Thread(()->record(ws),"CodexVoiceInput").start();
+                        if(acknowledged)status.postDelayed(watchHeartbeat,100);
                     });
+                } else if(type.equals("voiceAck")){
+                    if(!gate.live())throw new IllegalStateException("not live");
+                    heartbeat.received(SystemClock.elapsedRealtime());
                 } else if(type.equals("upgrade")){
                     String text=gate.upgradeState(m.opt("state"));
                     if(text!=null)app.runOnUiThread(()->showUpgrade(this,text));
@@ -548,10 +613,16 @@ final class CodexVoicePanel {
                         showMessages();
                     });
                 } else if(type.equals("recovering") || type.equals("resumed")){
-                    gate.requireProjectCall();
+                    if(!gate.live())throw new IllegalStateException("not live");
                     app.runOnUiThread(()->{
-                        if(current==this && !closed)status.setText(type.equals("recovering")?
-                            tr("正在恢复语音…"):activeStatus());
+                        if(current!=this || closed)return;
+                        boolean recovering=type.equals("recovering");
+                        if(mediaRecovering==recovering)return;
+                        mediaRecovering=recovering;
+                        status.removeCallbacks(recoveryNotice);
+                        if(stalled)recoveryNotice.run();
+                        else if(recovering)status.postDelayed(recoveryNotice,VoiceReconnect.NOTICE_MS);
+                        else {noticeShown=false;status.setText(activeStatus());}
                     });
                 } else if(type.equals("task")){
                     String text=gate.task(m);
@@ -600,8 +671,11 @@ final class CodexVoicePanel {
                     int count=mic.read(frame,0,frame.length,AudioRecord.READ_BLOCKING);
                     if(closed)break;
                     if(count!=frame.length)throw new IllegalStateException();
-                    if(muted)java.util.Arrays.fill(frame,(byte)0);
-                    if(ws.queueSize()<19200 && !ws.send(ByteString.of(frame)))break;
+                    if(muted || heartbeat.stalled(SystemClock.elapsedRealtime()))java.util.Arrays.fill(frame,(byte)0);
+                    if(ws.queueSize()<19200 && !ws.send(ByteString.of(frame))){
+                        disconnected();
+                        break;
+                    }
                 }
             }catch(Exception ex){if(!closed)fail(tr("无法启动通话麦克风"));}
             finally{if(echo!=null)echo.release();if(mic!=null)mic.release();}
@@ -611,23 +685,30 @@ final class CodexVoicePanel {
             if(closed)return;
             try {
                 if(!gate.live())throw new IllegalStateException("not ready");
-                player.enqueue(packet);
+                if(!heartbeat.stalled(SystemClock.elapsedRealtime()))player.enqueue(packet);
             } catch(RuntimeException error) {
                 playbackFailed(error);
             }
         }
         @Override public void onClosing(WebSocket ws,int code,String reason){
+            closedByMac(code);
             ws.close(1000,null);
+        }
+        @Override public void onClosed(WebSocket ws,int code,String reason){closedByMac(code);}
+        private void closedByMac(int code){
             if (closed) return;
-            if (code==1012 || (code==1013 && gate.restoring && !gate.live())) {
+            if (VoiceReconnect.recoverClose(code,gate.restoring && !gate.live())) {
                 disconnected();
                 return;
             }
-            fail(code==4003?tr("请在 Mac 开启语音并保持解锁"):code==1013?tr("已有通话进行中"):failure);
+            fail(code==4003 || code==4001 ? tr("请在 Mac 开启语音并保持解锁"):
+                code==4004 ? tr("语音连接中断，请重新连接"):
+                code==1013 ? tr("已有通话进行中"):code==1000?tr("通话已结束"):failure);
         }
         @Override public void onFailure(WebSocket ws,Throwable error,Response response){
             if(closed)return;
-            if(response==null && VoiceReconnect.transientFailure(error) && (gate.live() || gate.restoring))
+            if(response==null && VoiceReconnect.transientFailure(error)
+                    && (gate.live() || gate.restoring))
                 disconnected();
             else fail(gate.live()?tr("通话已断开"):failure);
         }

@@ -98,7 +98,7 @@ final class VoiceReplyStream {
         worker.interrupt();
     }
 
-    private void clear() {
+    void clear() {
         if (desktopQueue != null) desktopQueue.clear();
         else packets.clear();
     }

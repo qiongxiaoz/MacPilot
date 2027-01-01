@@ -47,6 +47,10 @@ final class HostModel: ObservableObject {
             if oldValue != directIP && networkAction=="address" {clearNetworkIssue()}
         }
     }
+    @Published private(set) var p2pEnabled=false
+    @Published private(set) var p2pOrigin=""
+    @Published private(set) var p2p=DirectSettings()
+    @Published private(set) var p2pGrants:DirectGrants?
     @Published var boundAddress=""
     @Published var networkAction=""
     var hasNetworkIssue:Bool {!networkAction.isEmpty && !error.isEmpty}
@@ -204,6 +208,9 @@ final class HostModel: ObservableObject {
         if let value=d.string(forKey:"network"), ["tailnet","headscale","lan"].contains(value) {network=value}
         lanSelection=d.string(forKey:"lanInterface") ?? ""
         directIP=d.string(forKey:"headscaleIP") ?? ""
+        p2pOrigin=DirectSettings.origin(d.string(forKey:"p2pOrigin") ?? "") ?? ""
+        p2pEnabled=d.bool(forKey:"p2pEnabled") && !p2pOrigin.isEmpty
+        syncP2P()
         launchSky=d.bool(forKey:"launchSky")
         switchMic=d.bool(forKey:"switchMic")
         toolsOnly=d.bool(forKey:"toolsOnly")
@@ -224,6 +231,28 @@ final class HostModel: ObservableObject {
 
     private func syncSpaces() {
         if online && !toolsOnly { send(canSwitchSpaces ? "spaces-on" : "spaces-off") }
+    }
+
+    func configureP2P(enabled:Bool, origin:String) {
+        if enabled {
+            guard let address=DirectSettings.origin(origin) else {return}
+            p2pOrigin=address
+            defaults.set(address,forKey:"p2pOrigin")
+        }
+        p2pEnabled=enabled
+        defaults.set(enabled,forKey:"p2pEnabled")
+        syncP2P()
+    }
+
+    private func syncP2P() {
+        p2p=DirectSettings(enabled:p2pEnabled,address:p2pOrigin)
+        if online {send(p2p.command)}
+    }
+
+    func directGrantCommand(for id:String,grant:Bool) -> String? {
+        guard online else {return nil}
+        return p2pGrants?.command(for:id,grant:grant,paired:devices,
+                                  enabled:p2pEnabled && !p2p.address.isEmpty,locked:locked)
     }
 
     private func syncDuplex() {
@@ -491,10 +520,17 @@ final class HostModel: ObservableObject {
             if allowClicks && !toolsOnly { send("clicks-on") }
             if textEnabled && !toolsOnly { send("text-on") }
             syncSpaces()
+            syncP2P()
             defaults.set(true,forKey:"resume")
             locked=m["locked"] as? Bool ?? true
             if !locked && !toolsOnly && mode=="mobile" && switchMic {changeInput()}
             if !locked && !toolsOnly && launchSky {perform("open")}
+        case "p2p":
+            guard online, let state=m["state"] as? String else {return}
+            p2p.update(state,route:m["route"] as? String,stats:m["stats"] as? String)
+        case "p2p_grants":
+            guard online else {return}
+            p2pGrants=DirectGrants(m)
         case "status":
             let wasLocked=locked
             locked=m["locked"] as? Bool ?? true
@@ -666,6 +702,8 @@ final class HostModel: ObservableObject {
         controlConnected=false
         duplexActive=false
         phase = .stopped;active="";streaming=false;speaking=false;pairLink=""
+        p2pGrants=nil
+        syncP2P()
         statusChanged?("off")
         if !wasRunning {restoreInput(confirmed:restoreAfterStop)}
         restoreAfterStop=false

@@ -93,7 +93,7 @@ Each code works once and expires after five minutes. For a fresh one, select **A
 
 ### 5. Start a conversation
 
-**Voice modes.** Choose **Phone Mic** on your Mac. On Android, tap the waveform to switch between Push to Talk and Live Mic. Hold to speak and release to mute, or tap **Start mic** for continuous audio. Tap the red button to mute. The microphone stays below the desktop. Each connection starts muted.
+**Voice modes.** Choose **Phone Mic** on your Mac. On Android, tap the waveform to switch between Push to Talk and Live Mic. Hold to speak and release to mute, or tap **Start mic** for continuous audio. Tap the red button to mute. The microphone stays below the desktop. New sessions start muted. On Android, automatic reconnection in the foreground can resume an active Live Mic session and keeps your mute setting.
 
 1. Sign in to [ChatGPT for Mac](https://chatgpt.com/download/) and open [Skydive](https://learn.chatgpt.com/docs/features/skydive) next to your profile. When prompted, allow ChatGPT to see the screen, control the Mac and use the microphone. Confirm that Skydive uses **Skydive Mobile Mic**.
 2. In step 5 of the Skydive Mobile setup guide, click **Accessibility** on the left. Under **System Settings → Privacy & Security → Accessibility**, enable **Skydive Mobile**. Back in the guide, turn on **Allow paired phones to send Skydive shortcuts**. The same option is the third switch in the **Settings** tab.
@@ -137,13 +137,13 @@ Rotate your phone or use the rotation button. In landscape, the toolbars tuck aw
 
 <p align="center"><img src="assets/en/offline.png" width="720" alt="Connection lost over the paused desktop, with Reconnect above Return Home"></p>
 
-The first time you connect, the home screen stays visible until the desktop is ready. If a live stream drops, audio stops and the last frame stays on screen under **Connection lost**. Tap the upper mint button, **Reconnect**, to resume manually. Tap the lower button, **Return Home**, to leave.
+The first time you connect, the home screen stays visible until the desktop is ready. If a live stream drops on Android, audio pauses and the last frame stays visible. Brief interruptions recover silently. After about a second the app shows a notice. You can cancel audio recovery or stop automatic reconnection.
 
 Switching to another app stops the stream. Returning from a live session prompts a reconnection attempt. Returning from the connection-lost screen takes you home. A Mac lock or revoked pairing clears the picture. Sign in after a lock, or pair again after revocation.
 
 ## Troubleshooting
 
-**Help at the point of failure.** Select **View setup guide** on an error to open the matching instructions and screenshot. Close the guide to return to the app. After a network interruption, **Reconnect** remains available on the paused desktop.
+**Help at the point of failure.** Select **View setup guide** on an error to open the matching instructions and screenshot. Close the guide to return to the app. On Android, tap **Cancel automatic reconnect** to stop retries.
 
 <p align="center">
   <img src="assets/en/offline.png" width="48%" alt="Connection lost with View setup guide and Reconnect">
@@ -231,7 +231,7 @@ The camera reads the code on your Mac. The photo picker needs just one complete 
 <details>
 <summary>Microphone access and voice modes</summary>
 
-Microphone access enables level testing and speech. Meter sends audio to the Mac for a level check. For conversations, set input to Skydive Mobile Mic and keep your speakers or headphones as output. Release to mute in push-to-talk mode. In live mode, tap to start and tap again to mute. A disconnect or backgrounding stops audio. Start it manually after reconnecting.
+Microphone access enables level testing and speech. Meter sends audio to the Mac for a level check. For conversations, set input to Skydive Mobile Mic and keep your speakers or headphones as output. Release to mute in push-to-talk mode. In live mode, tap to start and tap again to mute. Network interruptions pause audio. On Android an active Live Mic session may resume if the app stays in the foreground and access is still allowed. After switching apps or stopping manually, start it again yourself.
 
 </details>
 

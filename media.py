@@ -126,6 +126,10 @@ class Voice:
         self.peak = 0
         self.beacon = 0
         self.last_seq = -1
+        # Only session identity can survive a gap. Audio always needs a fresh lease.
+        self.recoverable = False
+        self.expires = 0.0
+        self.ack_beacon = self.audio_floor = 0
         self.deadline = 0.0
         self.last_audio = 0.0
         if mode in ("blackhole", "mobile"):
@@ -141,8 +145,10 @@ class Voice:
         self.beacon += 1
         self.beacons = {k:v for k,v in self.beacons.items() if now-v < VIEW_TIMEOUT}
         self.beacons[self.beacon] = now
-        if self.id and now >= self.deadline:
+        if self.id and now >= self.expires:
             self.mute()
+        elif self.paused:
+            self.flush_audio()
         if self.stream is not None and not self.stream.active:
             self.mute()
             raise RuntimeError("音频设备已离线")
@@ -155,19 +161,46 @@ class Voice:
     def fresh(self, beacon):
         return self.recent(beacon, .35)
 
-    def begin(self, press, beacon):
+    @property
+    def paused(self):
+        return bool(self.id and self.clock() >= self.deadline)
+
+    def pause(self):
+        if self.id:
+            self.deadline = self.clock()
+            self.flush_audio()
+
+    def flush_audio(self):
+        self.peak = 0
+        with self.lock:
+            self.play.clear()
+
+    def begin(self, press, beacon, *, recoverable=False):
         if self.mode == "off" or type(press) is not int or not self.highest_press < press <= 0xffffffff:
             return False
         if self.id or not self.fresh(beacon):
             return False
         self.last_seq = -1
         self.id = self.highest_press = press
-        self.deadline = self.clock() + .45
+        self.recoverable = recoverable
+        self.audio_floor = beacon
+        now = self.clock()
+        self.deadline = now + .45
+        self.expires = now + VIEW_TIMEOUT if recoverable else self.deadline
         return True
 
     def keep(self, press, beacon):
-        if self.id == press and self.fresh(beacon) and self.clock() < self.deadline:
-            self.deadline = self.clock() + .45
+        now = self.clock()
+        if not self.fresh(beacon) or beacon <= self.ack_beacon:
+            return
+        if not self.id or type(press) is not int or self.id != press or now >= self.expires:
+            return
+        self.ack_beacon = beacon
+        if now >= self.deadline:
+            self.flush_audio()
+            self.audio_floor = beacon
+        self.deadline = now + .45
+        self.expires = now + VIEW_TIMEOUT if self.recoverable else self.deadline
 
     def feed(self, packet):
         if not isinstance(packet,bytes) or len(packet) != AUDIO.size + FRAME*2:
@@ -175,7 +208,7 @@ class Voice:
         press, seq, beacon = AUDIO.unpack_from(packet)
         now = self.clock()
         if (not self.id or press != self.id or seq <= self.last_seq
-                or now >= self.deadline or not self.fresh(beacon)):
+                or beacon < self.audio_floor or now >= self.deadline or not self.fresh(beacon)):
             return False
         self.last_seq = seq
         self.packets += 1
@@ -210,9 +243,8 @@ class Voice:
 
     def mute(self):
         self.id = 0
-        self.peak = 0
-        with self.lock:
-            self.play.clear()
+        self.recoverable = False
+        self.flush_audio()
 
     def close(self):
         self.mute()

@@ -1,5 +1,6 @@
 """Exercise the paired desktop audio path with synthetic pipes, never a real device."""
 import asyncio
+import time
 import json
 import struct
 import sys
@@ -193,10 +194,122 @@ class DuplexTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.session.voice.id)
         self.assertFalse(self.session.finished.is_set())
 
+    async def test_recoverable_duplex_pauses_then_resumes_only_fresh_audio(self):
+        desktop.enable_duplex(self.host, True)
+        self.send("down", press=1, duplex=True, voiceGrace=True)
+        await self.wait_for(lambda: self.audio.ready)
+        helper = self.audio.spawned
+        original = self.session.voice.beacon
+        self.now += .48
+        monitor = asyncio.create_task(self.session.monitor())
+        self.addAsyncCleanup(self.stop_task, monitor)
+        await self.wait_for(lambda: any(isinstance(e,dict) and e.get("type")=="tick"
+                                        for e in self.socket.events))
+        tick = next(e for e in self.socket.events if isinstance(e,dict) and e["type"]=="tick")
+        self.assertEqual(tick["press"], 1)
+        self.assertTrue(tick["voiceGrace"] and tick["voicePaused"])
+        self.assertIsNone(helper.returncode)
+        self.assertFalse(self.session.finished.is_set())
+        current = tick["beacon"]
+        def feed(beacon, sequence):
+            return self.session.voice.feed(struct.pack(">III", 1, sequence, beacon)+bytes(960))
+        self.assertFalse(feed(current, 1))
+        self.session.receive(json.dumps(dict(type="pong",press=1,beacon=original)))
+        self.assertFalse(feed(current, 2))
+        self.send("pong", press=1)
+        self.assertTrue(feed(current, 3))
+        self.assertFalse(feed(original, 4))
+        await self.wait_for(lambda: any(isinstance(e,dict) and e.get("ackBeacon")==current
+                                        and not e["voicePaused"] for e in self.socket.events))
+        self.assertTrue(self.session.duplex_active)
+        self.assertIsNone(helper.returncode)
+        self.send("up", press=1)
+        self.send("pong", press=1)
+        self.assertFalse(feed(current, 5))
+        await self.wait_for(lambda: helper.returncode is not None)
+
+    async def test_old_heartbeat_down_can_retry_but_a_released_press_cannot(self):
+        self.now += .4
+        self.send("down",press=1,voiceGrace=True)
+        await self.session.outbox.join()
+        self.assertEqual(self.socket.events[-1],dict(type="gate",press=0,denied=1,stale=True))
+        self.assertFalse(self.session.voice.id)
+        self.session.voice.tick()
+        self.send("down",press=1,voiceGrace=True)
+        self.assertEqual(self.session.voice.id,1)
+        self.now += .8
+        self.session.voice.tick()
+        self.assertTrue(self.session.voice.paused)
+        self.send("up",press=1)
+        self.send("pong",press=1)
+        self.send("down",press=1,voiceGrace=True)
+        await self.session.outbox.join()
+        self.assertEqual(self.socket.events[-1],dict(type="gate",press=0,denied=1))
+        self.assertEqual(self.session.voice.id,0)
+
     async def test_expired_press(self):
         await self.connected()
         self.now += .46
         await self.assert_monitor_stops_audio()
+
+    async def test_recoverable_video_gap_needs_a_new_ack_and_live_heartbeat(self):
+        desktop.enable_duplex(self.host,True)
+        self.send("down", press=1, duplex=True, voiceGrace=True)
+        await self.wait_for(lambda: self.audio.ready)
+        self.session.last_ack = time.monotonic() - 1.7
+        monitor = asyncio.create_task(self.session.monitor())
+        self.addAsyncCleanup(self.stop_task, monitor)
+        await self.wait_for(lambda: self.session.voice.beacon > 1)
+        self.assertEqual(self.session.voice.id,1)
+        self.assertTrue(self.session.voice.paused)
+        self.send("pong", press=1)
+        self.assertTrue(self.session.voice.paused)
+        self.session.sequence += 1
+        self.socket.incoming.append("ack:2")
+        await self.session.listen()
+        self.assertTrue(self.session.voice.paused)
+        await self.wait_for(lambda: self.session.voice.beacon > 2)
+        self.send("pong", press=1)
+        self.assertFalse(self.session.voice.paused)
+        self.assertTrue(self.session.duplex_active)
+        self.send("up", press=1)
+
+    async def test_lost_voice_lease_before_monitor_forces_reconnect_not_mic_failure(self):
+        desktop.enable_duplex(self.host, True)
+        self.audio.script = ("import os, sys; os.write(1, b'READY\\n' + bytes(1920)); "
+                             "sys.stdin.buffer.read(1); os.write(1, bytes(1920)); sys.stdin.buffer.read()")
+        self.send("down", press=1, duplex=True, voiceGrace=True)
+        await self.wait_for(lambda: self.audio.ready)
+        self.now += 5.1
+        self.audio.spawned.stdin.write(b"x")
+        await self.wait_for(lambda: not self.audio.task)
+        self.assertTrue(self.session.timed_out)
+        self.assertTrue(self.session.finished.is_set())
+        self.assertFalse(any(isinstance(e,dict) and e.get("state")=="unavailable"
+                             for e in self.socket.events))
+
+    async def test_revoked_while_paused_never_resumes_or_requests_reconnect(self):
+        desktop.enable_duplex(self.host, True)
+        self.send("down", press=1, duplex=True, voiceGrace=True)
+        await self.wait_for(lambda: self.audio.ready)
+        self.now += .6
+        self.assertTrue(self.session.voice.paused)
+        self.host.auth.devices.revoke_all()
+        await self.assert_monitor_stops_audio()
+        self.assertFalse(self.session.timed_out)
+
+    async def test_late_retry_after_release_is_still_rejected(self):
+        self.now += .4
+        self.send("down",press=1,voiceGrace=True)
+        self.send("up",press=1)
+        self.session.voice.tick()
+        self.send("down",press=1,voiceGrace=True)
+        self.assertEqual(self.session.voice.id,0)
+        self.send("down",press=2,voiceGrace=True)
+        self.assertEqual(self.session.voice.id,2)
+        self.session.voice.tick()
+        self.send("pong", press=1)
+        self.assertNotEqual(self.session.voice.ack_beacon,self.session.voice.beacon)
 
     async def test_stalled_video(self):
         await self.connected()
@@ -284,6 +397,21 @@ class DuplexTests(unittest.IsolatedAsyncioTestCase):
         self.start()
         await self.wait_for(lambda: 8 in heard)
         self.assertEqual(heard, [0, 7, 8])
+        self.assertTrue(self.session.duplex_active)
+        self.send("up", press=1)
+        await self.wait_for(lambda: not self.audio.task)
+
+    async def test_recoverable_return_stall_keeps_phone_audio_route(self):
+        heard = asyncio.Event()
+        async def delayed(data):
+            await asyncio.sleep(.25)
+            heard.set()
+        self.socket.send_bytes = delayed
+        desktop.enable_duplex(self.host, True)
+        self.send("down",press=1,duplex=True,voiceGrace=True)
+        await self.wait_for(lambda: self.audio.ready)
+        await asyncio.sleep(.32)
+        self.assertTrue(heard.is_set())
         self.assertTrue(self.session.duplex_active)
         self.send("up", press=1)
         await self.wait_for(lambda: not self.audio.task)

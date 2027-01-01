@@ -2,7 +2,7 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from desktop import Actions
 from media import Screen, Voice, MIC, output_device
@@ -128,6 +128,37 @@ class Controls(unittest.IsolatedAsyncioTestCase):
         now += .55
         send()
         self.assertEqual(directions, ["left", "right"])
+
+    async def test_stream_write_failure_reports_retryable_close(self):
+        s = self.session
+        s.ws = AsyncMock()
+        s.listen = asyncio.Event().wait
+        s.frames = asyncio.Event().wait
+        s.ws.send_str.side_effect = ConnectionResetError()
+        with self.assertRaises(ConnectionResetError):
+            await s.stream()
+        s.ws.close.assert_awaited_once_with(code=1011)
+
+    async def test_unacknowledged_video_does_not_freeze_with_live_pongs(self):
+        s = self.session
+        s.sequence, s.acked = 7, 3
+        s.last_ack = s.pong - 6
+        async with asyncio.timeout(.3):
+            await s.monitor()
+        self.assertTrue(s.timed_out)
+
+    async def test_video_notice_only_for_outstanding_frames_after_one_second(self):
+        s = self.session
+        s.sequence = s.acked = 3
+        s.last_ack = s.pong - 10
+        self.assertEqual(s.video_gap(s.pong), 0)
+        s.sequence += 1
+        s.pending_since = s.pong - .4
+        self.assertLess(s.video_gap(s.pong), 1)
+        s.pending_since -= 1
+        s.send = lambda **msg: (self.assertTrue(msg["videoPaused"]), s.end())
+        await s.monitor()
+        self.assertFalse(s.timed_out)
 
     async def test_stalled_heartbeat_writer_leaves_room_for_control(self):
         s=self.session

@@ -1,4 +1,18 @@
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        if (gradle.startParameter.offline) {
+            mavenLocal {
+                content {
+                    includeModule('junit', 'junit')
+                    includeModule('org.hamcrest', 'hamcrest-core')
+                    includeModule('org.hamcrest', 'hamcrest-parent')
+                }
+            }
+        }
+    }
+}
 rootProject.name = 'DiveRelay'
 include ':app'

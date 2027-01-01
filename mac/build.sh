@@ -20,7 +20,7 @@ work="$(mktemp -d "$PWD/.build/macos.XXXXXXXX")"
 echo "Build folder $work"
 app="$work/host-root/MacPilot.app"
 mic="$work/mic-root/SkydiveMobileMic.driver"
-version="0.6.20"
+version="0.7.2"
 product="$work/MacPilot-$version-arm64.pkg"
 mkdir -p "$app/Contents/"{MacOS,Resources,Helpers} "$mic/Contents/MacOS" "$work/packages" "$work/SkydiveMobile.iconset"
 export MACOSX_DEPLOYMENT_TARGET=14.0
@@ -47,6 +47,8 @@ xcrun swiftc -parse-as-library -warnings-as-errors mac/App/PilotTools.swift mac/
 "$work/check-tools"
 xcrun swiftc -parse-as-library -warnings-as-errors mac/App/LANInterface.swift mac/Tests/LANInterfaceTest.swift -o "$work/check-lan"
 "$work/check-lan"
+xcrun swiftc -parse-as-library -warnings-as-errors mac/App/DirectSettings.swift mac/Tests/DirectSettingsTest.swift -o "$work/check-direct"
+"$work/check-direct"
 sign_options=(--force --sign "$signer" --timestamp=none)
 freeze_options=()
 if [[ "$signer" != "-" ]]; then
@@ -86,6 +88,7 @@ xcrun swiftc -O -parse-as-library -warnings-as-errors mac/App/*.swift shared/Lan
 
 # Collect only runtime dependencies, never project data or stored pairing keys.
 "$python" -m PyInstaller --name RelayHost --windowed --onedir \
+    --paths "$PWD/p2p-lab" \
     --distpath "$work/frozen" --workpath "$work/work" --specpath "$work" \
     --osx-bundle-identifier io.github.qiongxiaoz.MacPilot.Transport \
     --exclude-module tkinter --exclude-module numpy "${freeze_options[@]}" desktop.py > "$work/freeze.log" 2>&1 || {

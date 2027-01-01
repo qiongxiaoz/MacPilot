@@ -25,6 +25,7 @@ struct Dashboard:View {
     @State private var page:Int
     @AppStorage("setupStep") private var setupStep=0
     @State private var revoke:String?
+    @State private var directChange:(id:String,grant:Bool)?
     @State private var copied=false
     @State private var confirmStop=false
     @State private var confirmInput=false
@@ -102,7 +103,7 @@ struct Dashboard:View {
                     }.frame(maxWidth:.infinity,alignment:.leading)
                 }
                 HStack(spacing:12) {
-                    Label(model.network=="headscale" ? tr("IP 直连") : model.network=="tailnet" ? tr("Tailscale 私网"):tr("局域网"),systemImage:"lock.shield")
+                    Label(model.p2p.state == .connected ? tr("公网直连") : model.network=="headscale" ? tr("IP 直连") : model.network=="tailnet" ? tr("Tailscale 私网"):tr("局域网"),systemImage:"lock.shield")
                     Spacer()
                     Button(tr("新手引导")) {
                         model.refresh()
@@ -122,6 +123,22 @@ struct Dashboard:View {
             GuideArticle(model:model,topic:topic)
         }
         .onChange(of:page) { _,newPage in model.visiblePage=newPage }
+        .onChange(of:model.online) { _,online in if !online {directChange=nil} }
+        .alert(directChange?.grant == true ? tr("允许这部手机公网直连？") : tr("撤销这部手机的公网授权？"),
+               isPresented:Binding(get:{directChange != nil},set:{if !$0 {directChange=nil}}),
+               presenting:directChange) { change in
+            Button(change.grant ? tr("授权公网直连") : tr("撤销公网授权"),
+                   role:change.grant ? nil : .destructive) {
+                if let command=model.directGrantCommand(for:change.id,grant:change.grant) {
+                    model.send(command)
+                }
+            }.disabled(model.directGrantCommand(for:change.id,grant:change.grant) == nil)
+            Button(tr("取消"),role:.cancel){}
+        } message:{ change in
+            Text(change.id.uppercased()+"\n"+(change.grant
+                ? tr("请核对手机编号。授权后，用这部手机在同一 Wi-Fi 下重新连接一次，之后即可跨网络直连。")
+                : tr("这部手机的公网连接将结束。局域网配对和其他手机的授权不变。")))
+        }
         .alert(tr("撤销配对？"),isPresented:Binding(get:{revoke != nil},set:{if !$0 {revoke=nil}}),presenting:revoke) { id in
             Button(tr("撤销"),role:.destructive) {model.send(id=="all" ? "revoke-all":"revoke "+id)}
             Button(tr("取消"),role:.cancel){}
@@ -191,6 +208,7 @@ struct Dashboard:View {
     }
 
     @ViewBuilder private var connectionPanel:some View {
+        PublicDirectPanel(model:model)
         VStack(alignment:.leading,spacing:12) {
             choice(tr("连接方式")) {
                 NetworkPicker(model:model).frame(width:308)
@@ -250,7 +268,7 @@ struct Dashboard:View {
         Text(model.toolsOnly ? tr("扫码后选择「仅连接工具」。文件收发可从已配对手机的首页打开。") : model.online ? tr("关闭窗口后主机会在菜单栏待命。手机停止送音不会结束 Skydive 监听。"):
             model.network=="headscale" ? tr("使用 Mac 的 Tailscale IPv4 直连，扫码验证证书。适用于 Tailscale 和 Headscale。") :
             model.network=="tailnet" ? tr("使用 Headscale 或未启用 MagicDNS 时，请选择「IP 直连」。") :
-            tr("手机和 Mac 需要在同一网络。外出前请改用 Tailscale 重新配对。"))
+            tr("首次配对时，请将手机和 Mac 连接到同一局域网。"))
             .foregroundStyle(secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
     }
 
@@ -304,22 +322,50 @@ struct Dashboard:View {
                 }.buttonStyle(ActionStyle(primary:true)).frame(width:180).disabled(model.locked)
             }.padding(.top,88).frame(maxWidth:.infinity)
         } else {
-            ForEach(model.devices,id:\.self){id in
-                HStack(spacing:12){
-                    Image(systemName:"iphone").font(.title2).foregroundStyle(mint)
-                    VStack(alignment:.leading,spacing:4){
-                        Text(model.active==id ? tr("正在连接的手机"):tr("已配对手机"))
-                        Text(id.uppercased()).font(.system(.caption,design:.monospaced)).foregroundStyle(secondary)
-                    }
+            if !model.p2pEnabled {
+                HStack {
+                    Text(tr("如需跨网络连接，请先开启公网直连。")).foregroundStyle(secondary)
                     Spacer()
-                    Button(tr("撤销")){revoke=id}.disabled(!model.online)
-                }.padding(14).background(card,in:RoundedRectangle(cornerRadius:13))
+                    Button(tr("打开主机")){page=0}
+                }
+            } else if model.p2pGrants?.remaining == 0 {
+                Text(tr("公网授权已满，请先撤销一部手机的公网授权。")).foregroundStyle(coral)
             }
+            if model.p2pGrants?.failed == true {
+                Text(tr("未能更新公网授权。请检查直连设置后重试。")).foregroundStyle(coral)
+            }
+            ForEach(model.devices,id:\.self){id in phoneCard(id)}
             Button(tr("添加另一部手机")){copied=false;model.send("pair")}
                 .buttonStyle(ActionStyle()).disabled(!model.online || !model.active.isEmpty || model.locked)
             Button(tr("撤销全部配对")){revoke="all"}.buttonStyle(ActionStyle(destructive:true)).disabled(!model.online)
-            Text(tr("每台手机使用独立密钥。一次只允许一台手机观看。")).foregroundStyle(secondary)
+            Text(tr("每部手机单独授权。同一时间只允许一部手机使用远程桌面和语音。")).foregroundStyle(secondary)
         }
+    }
+
+    private func phoneCard(_ id:String) -> some View {
+        VStack(spacing:10) {
+            HStack(spacing:12) {
+                Image(systemName:"iphone").font(.title2).foregroundStyle(mint)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(model.active==id ? tr("正在连接的手机"):tr("已配对手机"))
+                    Text(id.uppercased()).font(.system(.caption,design:.monospaced)).foregroundStyle(secondary)
+                }
+                Spacer()
+                Button(tr("撤销配对")){revoke=id}.disabled(!model.online)
+            }
+            if let grants=model.p2pGrants {
+                let allowed=grants.devices.contains(id)
+                Divider()
+                HStack {
+                    Label(allowed ? tr("公网直连已授权") : tr("公网直连未授权"),systemImage:"globe")
+                        .foregroundStyle(allowed ? mint : secondary)
+                    Spacer()
+                    Button(allowed ? tr("撤销公网授权") : tr("授权公网直连")) {
+                        directChange=(id,!allowed)
+                    }.disabled(model.directGrantCommand(for:id,grant:!allowed) == nil)
+                }
+            }
+        }.padding(14).background(card,in:RoundedRectangle(cornerRadius:13))
     }
 
     private var remoteLogin: some View {
@@ -478,5 +524,68 @@ struct Dashboard:View {
         }.padding(15).background(card,in:RoundedRectangle(cornerRadius:15))
         Text(tr("更改串流设置前请先停止主机。Mac 需保持唤醒、登录且已解锁。仅使用语音控制时才需要配置 Skydive。"))
             .foregroundStyle(secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
+    }
+}
+
+private struct PublicDirectPanel:View {
+    @ObservedObject var model:HostModel
+    @State private var draft=""
+
+    private var status:String {
+        if !model.p2pEnabled {return tr("未开启")}
+        if model.p2p.state == .missingCredential {return tr("缺少可用的信令凭据")}
+        if !model.online {return tr("等待主机启动")}
+        switch model.p2p.state {
+        case .off:return tr("未开启")
+        case .missingCredential:return tr("缺少可用的信令凭据")
+        case .waiting:return tr("等待直连")
+        case .online:return tr("可远程发现")
+        case .connected:
+            return tr("已连接") + (model.p2p.route.map{" · " + $0.label} ?? "")
+        case .error:return tr("公网直连暂不可用")
+        }
+    }
+
+    var body:some View {
+        let invalid=DirectSettings.origin(draft) == nil
+        let needsSetup=model.p2p.state == .missingCredential
+        let failed=model.p2p.state == .error || (model.p2pEnabled && model.p2p.state == .off)
+        VStack(alignment:.leading,spacing:9) {
+            HStack {
+                Label(tr("公网直连"),systemImage:"globe")
+                Spacer()
+                Text(status).font(.caption).foregroundStyle(needsSetup || failed ? coral : model.p2pEnabled ? mint : secondary)
+                Toggle(tr("公网直连"),isOn:Binding(get:{model.p2pEnabled},set:{enabled in
+                    model.configureP2P(enabled:enabled,origin:draft)
+                    if enabled {draft=model.p2pOrigin}
+                })).labelsHidden().toggleStyle(.switch).disabled(!model.p2pEnabled && invalid)
+            }
+            HStack {
+                Text(tr("信令地址")).font(.callout)
+                TextField("https://signal.example.org",text:$draft)
+                    .textFieldStyle(.roundedBorder).disableAutocorrection(true)
+                    .accessibilityLabel(tr("信令地址")).disabled(model.p2pEnabled)
+                if needsSetup || failed {
+                    Button(tr("重试直连")) {model.configureP2P(enabled:true,origin:model.p2pOrigin)}
+                }
+            }
+            if !model.p2pEnabled && !draft.isEmpty && invalid {
+                Text(tr("仅填写 HTTPS 域名，请去掉路径、端口和参数。")).foregroundStyle(coral)
+            } else if needsSetup {
+                Text(tr("请在 Mac 上配置私有的 directory.auth 凭据文件，再重试直连。")).foregroundStyle(coral)
+            } else if failed {
+                Text(tr("请检查信令地址和凭据。仍可使用局域网连接。")).foregroundStyle(coral)
+            }
+            if let stats=model.p2p.stats {
+                Text(verbatim:stats).font(.caption).monospacedDigit().foregroundStyle(mint)
+            }
+            Text(tr("开启后，在「手机」中逐台授权。每部手机需在同一 Wi-Fi 下重新连接一次，同步直连设置。优先使用局域网，外出时自动尝试公网直连，不使用中继。"))
+                .foregroundStyle(secondary)
+            if model.p2pEnabled {
+                Text(tr("关闭公网直连后可修改信令地址。")).foregroundStyle(secondary)
+            }
+        }.font(.callout).fixedSize(horizontal:false,vertical:true)
+            .padding(15).background(card,in:RoundedRectangle(cornerRadius:15))
+            .onAppear {draft=model.p2pOrigin}
     }
 }

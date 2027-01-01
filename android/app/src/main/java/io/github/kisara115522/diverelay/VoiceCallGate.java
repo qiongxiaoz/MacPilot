@@ -13,7 +13,7 @@ final class VoiceCallGate {
     private enum Phase { CHALLENGE, PROJECT, CHOOSE, CONFIRM, CONNECT, LIVE, HISTORY, CLOSED }
     private volatile Phase phase = Phase.CHALLENGE;
     final boolean project, historyOnly, restoring;
-    private String directory, grant;
+    private String directory, grant, resumeKey;
     private LinkedHashMap<String,String> projects;
     private boolean localUpgrade, upgradePending;
 
@@ -24,25 +24,32 @@ final class VoiceCallGate {
         this.historyOnly = historyOnly;
         this.restoring = false;
     }
-    private VoiceCallGate(String directory, String grant) {
-        project = restoring = true;
+    private VoiceCallGate(VoiceCallGate previous) {
+        restoring = true;
+        project = previous.project;
         historyOnly = false;
-        this.directory = directory;
-        this.grant = grant;
+        directory = previous.directory;
+        grant = previous.grant;
+        resumeKey = previous.resumeKey;
+        upgradePending = previous.upgradePending;
     }
 
     String path() { return historyOnly ? "/codex-history" : project ? "/codex-project" : "/codex-voice"; }
     boolean live() { return phase == Phase.LIVE; }
     boolean choosing() { return phase == Phase.CHOOSE; }
     boolean pending() { return phase == Phase.CONFIRM; }
-    synchronized void close() { phase = Phase.CLOSED; grant = null; projects = null; }
+    synchronized void close() { phase = Phase.CLOSED; grant = resumeKey = null; projects = null; }
+
+    // A reconnect is only a request for the exact retained call, never a fresh dial.
+    synchronized String resumeRef() {
+        require(Phase.CHALLENGE);
+        return historyOnly ? null : restoring ? resumeKey : "new";
+    }
 
     synchronized VoiceCallGate reconnect() {
-        if (!project || historyOnly || grant == null || !(live() || restoring)) return null;
-        VoiceCallGate next = new VoiceCallGate(directory, grant);
-        // A reconnect must negotiate its own capability and wait for any pending result.
-        next.upgradePending = upgradePending;
-        return next;
+        if (historyOnly || resumeKey == null || (project && grant == null) || !(live() || restoring))
+            return null;
+        return new VoiceCallGate(this);
     }
 
     private void require(Phase expected) {
@@ -124,6 +131,13 @@ final class VoiceCallGate {
     synchronized void ready(JSONObject message) {
         require(Phase.CONNECT);
         if (historyOnly) throw new IllegalStateException("history has no audio");
+        Object key = message == null ? null : message.opt("voiceResume");
+        if ((key != null && (!(key instanceof String s) || !s.matches("[0-9a-f]{64}")))
+                || (restoring && !resumeKey.equals(key))) {
+            close();
+            throw new SecurityException("call changed");
+        }
+        resumeKey = (String)key;
         localUpgrade = project && message != null && "ready".equals(message.opt("type"))
                 && Boolean.TRUE.equals(message.opt("localUpgrade"));
         phase = Phase.LIVE;

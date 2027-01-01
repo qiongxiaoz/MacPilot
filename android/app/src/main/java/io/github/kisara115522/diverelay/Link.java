@@ -28,6 +28,8 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         void locked(Boolean sharing,Boolean tailnet,String verified,String peer);
         void rect(double x,double y,double zoom);
         void audioError(int press);
+        default void paused(boolean paused) {}
+        default void audioPaused(int press,boolean paused) {}
         default void duplexState(int press,String state) {}
         default void desktopText(int id,boolean ok,String token) {}
         void pilot(JSONObject result);
@@ -56,7 +58,17 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private volatile long first=now();
     private int fps;
     private final Pairing pairing;
-    private boolean challenged,ready;
+    private boolean challenged,ready,tls,opened;
+    private volatile boolean recover;
+    private boolean voiceGrace,networkNotice,audioNotice,videoPaused;
+    private volatile boolean videoReady;
+    boolean videoConfirmed(){return videoReady && hasFrame();}
+    private TalkPress.Resume resumeMic;
+    boolean mayRecover(){return recover;}
+    synchronized boolean mayResumeMic(int press){return resumeMic!=null && resumeMic.press()==press;}
+    synchronized boolean resumeMuted(int press){return mayResumeMic(press) && resumeMic.muted();}
+    synchronized boolean resumeMicDuplex(int press){return mayResumeMic(press) && resumeMic.duplex();}
+    String route(){return socket instanceof MacSockets s ? s.label() : "";}
     private volatile boolean control,clicks,pointerEnabled,scrollEnabled;
     boolean hasFrame(){return first==0 && !closed;}
     boolean canClick(){return clicks && hasFrame();}
@@ -153,23 +165,45 @@ final class Link extends WebSocketListener implements Decoder.Listener {
 
     Link(Pairing pairing, Surface surface, UI ui) {
         this.pairing=pairing;
-        OkHttpClient client=pairing.pin.isEmpty()?HTTP:LanIdentity.client(HTTP,pairing.uri,pairing.pin);
-        Request req=new Request.Builder().url(pairing.origin+(surface==null ? "/control" : "/stream")).header("Origin",pairing.origin).build();
         this.ui=ui;
         decoder=surface==null ? null : new Decoder(surface,this);
-        socket=client.newWebSocket(req,this);
-        timer.scheduleWithFixedDelay(()->{
-            long gap;
-            synchronized(this) {
-                long time=now();
-                gap=time-last;
-                if(gap>300)cancelDrag();
-                if(talk.expired(time,last)) interruptTalk(talk.id());
-            }
-            if (gap>(beacon==0?12000:5000)) fail(tr("连接超时，请确认 Mac 在线"));
-        },100,100,TimeUnit.MILLISECONDS);
+        // A locally detected loss of network can fail before connect() returns.
+        synchronized(this){
+            socket=MacSockets.connect(pairing,surface==null ? "/control" : "/stream",this);
+            timer.scheduleWithFixedDelay(this::watch,100,100,TimeUnit.MILLISECONDS);
+        }
+    }
+    private synchronized void watch(){
+        if(closed)return;
+        long time=now(),gap=time-last;
+        if(gap>300)cancelDrag();
+        if(timedOut(time))return;
+        if(talk.expired(time,last))interruptTalk(talk.id());
+        talk.silence(time,last);
+        if(talk.recorderStalled(time))interruptTalk(talk.id());
+        updatePause(time);
+    }
+    private boolean timedOut(long time){
+        boolean direct=socket instanceof MacSockets s && s.direct();
+        if(time-last<ResumeRoute.timeout(direct,opened,beacon!=0))return false;
+        recover=true;
+        fail(tr("连接超时，请确认 Mac 在线"));
+        return true;
+    }
+    private void updatePause(long time){
+        boolean network=videoPaused || (beacon!=0 && time-last>=1000);
+        if(network!=networkNotice)ui.paused(networkNotice=network);
+        boolean audio=talk.showPause(time);
+        if(audio!=audioNotice)ui.audioPaused(talk.id(),audioNotice=audio);
+        if(talk.paused() && desktopOutput!=null)desktopOutput.clear();
     }
     @Override public void onOpen(WebSocket ws,Response r) {
+        synchronized(this){
+            if(closed)return;
+            tls=r.handshake()!=null && r.request().isHttps();
+            last=now();
+            opened=true;
+        }
         try {if (!closed) ws.send(pairing.hello());}
         catch (Exception e) {fail(tr("设备密钥不可用，请重新扫码"),true);}
     }
@@ -181,7 +215,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
             if (ready && decoder!=null && packet.size()==VoiceReplyPlayer.DESKTOP_PACKET_BYTES) {
                 int p=packet.asByteBuffer().getInt(4);
                 synchronized(this) {
-                    if(talk.acceptsReply(p) && !talk.expired(now(),last)) desktopOutput.enqueue(packet);
+                    if(talk.acceptsReply(p) && now()-last<TalkPress.FRESH_MS)desktopOutput.enqueue(packet);
                 }
             }
             return;
@@ -202,6 +236,9 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                     ws.send(pairing.sign(j.getString("nonce")));
                 } else if (challenged && type.equals("ready")) {
                     pairing.ready();
+                    // A direct pipe has no TLS handshake and cannot provision its own replacement.
+                    if(tls && socket instanceof MacSockets session && j.opt("p2pProfile") instanceof String profile)
+                        session.provision(profile);
                     ready=true;
                     first=last=now();
                 } else fail(tr("身份验证失败"),true);
@@ -215,13 +252,24 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                 case "tick":
                     synchronized(this) {
                         long time=now();
+                        if(closed || timedOut(time))return;
+                        int next=j.getInt("beacon");
+                        if(next<=beacon)return;
                         mode=j.getString("mode");
                         duplexEnabled=Boolean.TRUE.equals(j.opt("duplex")) && !mode.equals("off");
-                        if(talk.expired(time,last) || talk.lost(!mode.equals("off"),j.optInt("press"))
+                        voiceGrace=Boolean.TRUE.equals(j.opt("voiceGrace"));
+                        videoPaused=j.optBoolean("videoPaused");
+                        videoReady=j.optBoolean("videoReady",true) && !videoPaused;
+                        int hostPress=j.optInt("press");
+                        if(talk.expired(time,last) || talk.lost(!mode.equals("off"),hostPress)
                                 || (talk.duplex() && !duplexEnabled))
                             interruptTalk(talk.id());
+                        beacon=next;
+                        boolean paused=talk.paused();
+                        talk.tick(time,last,beacon,j.optInt("ackBeacon"),j.optBoolean("voicePaused"),hostPress);
                         last=time;
-                        beacon=j.getInt("beacon");
+                        updatePause(time);
+                        if(paused && !talk.paused())notifyAll();
                         control=j.optBoolean("skydive",false);
                         clicks=j.optBoolean("clicks",false);
                         pointerEnabled=j.optBoolean("pointer",false);
@@ -231,6 +279,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                         spacesEnabled=j.optBoolean("spaces",false);
                         if(!clicks || !pointerEnabled)cancelDrag();
                         ws.send("{\"type\":\"pong\",\"beacon\":"+beacon+",\"press\":"+talk.id()+"}");
+                        if(talk.takeRetry() && !sendDown(talk.id()))interruptTalk(talk.id());
                     }
                     if (decoder==null) {
                         if (!toolReady) {toolReady=true;ui.toolsReady();}
@@ -253,8 +302,16 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                     break;
                 case "gate":
                     synchronized(this) {
-                        if(talk.expired(now(),last) || talk.denied(j.optInt("press"),j.optInt("denied")))
-                            interruptTalk(talk.id());
+                        long time=now();
+                        if(closed || timedOut(time))return;
+                        int p=talk.id(),denied=j.optInt("denied");
+                        if(talk.expired(time,last)){interruptTalk(p);break;}
+                        talk.silence(time,last);
+                        if(Boolean.TRUE.equals(j.opt("stale")) && talk.retryStale(denied))break;
+                        boolean granted=talk.authorized(p);
+                        if(talk.denied(j.optInt("press"),denied))interruptTalk(p);
+                        else if(!granted && talk.authorized(p) && !talk.duplex())
+                            new Thread(()->record(p,false),"PhoneMic").start();
                     }
                     break;
                 case "duplex":
@@ -268,7 +325,8 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         } catch (Exception e) {fail(tr("主机响应异常"));}
     }
 
-    @Override public void onFailure(WebSocket ws,Throwable error,Response response) {
+    @Override public synchronized void onFailure(WebSocket ws,Throwable error,Response response) {
+        if(closed)return;
         String issue = error instanceof javax.net.ssl.SSLException ? tr("证书验证失败，请从 Mac 重新扫码") :
             error instanceof java.net.ConnectException ? tr("无法到达 Mac，请检查网络和主机端口") :
             tr("无法连接，请检查网络和 Mac 服务");
@@ -279,15 +337,21 @@ final class Link extends WebSocketListener implements Decoder.Listener {
             issue=forbidden ? tr("请确认两端已用同一用户连入同一 Tailscale 或 Headscale 私网。")
                 : tr("请在手机上连接 Tailscale，确认 Mac 主机已启动，私网内允许访问 TCP 8443。");
         } else if (forbidden) issue=tr("配对码已使用或设备不匹配");
-        fail(issue,forbidden || error instanceof javax.net.ssl.SSLException);
+        boolean denied=forbidden || ResumeRoute.denied(error);
+        recover=!denied && response==null && VoiceReconnect.transientFailure(error);
+        fail(issue,denied);
     }
-    @Override public void onClosing(WebSocket ws,int code,String reason) {
+    @Override public synchronized void onClosing(WebSocket ws,int code,String reason) {
+        if(closed)return;
         if(code==4001 && ready) {locked(null,null,null);return;}
+        recover=ResumeRoute.recoverClose(code,ready);
         ws.close(code,null);
         fail(code==4003?tr("主机处于仅工具模式，请在首页选择工具。"):code==1008?tr("设备未获授权，请重新扫码"):code==1013?tr("Mac 正忙"):
             code==4002?(decoder==null?tr("连接超时，请检查网络。"):tr("网络超时，请在 Mac 选择「1280 · 省流」")):tr("Mac 已断开"),code==1008);
     }
-    @Override public void onClosed(WebSocket ws,int code,String reason) {
+    @Override public synchronized void onClosed(WebSocket ws,int code,String reason) {
+        if(closed)return;
+        recover=ResumeRoute.recoverClose(code,ready);
         if(code==4001 && ready) locked(null,null,null);
         else fail(tr("连接已结束"),code==1008);
     }
@@ -305,21 +369,28 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         if (!closed) socket.send("{\"type\":\"view\",\"x\":"+x+",\"y\":"+y+",\"zoom\":"+zoom+"}");
     }
     int down() { return down(false); }
-    synchronized int down(boolean duplex) {
-        int p=talk.begin(now(),last,duplex ? canDuplex() : hasFrame() && !mode.equals("off"),duplex);
+    int down(boolean duplex) { return down(duplex,false); }
+    synchronized int down(boolean duplex,boolean muted) {
+        int p=talk.begin(now(),last,duplex ? canDuplex() : hasFrame() && !mode.equals("off"),duplex,voiceGrace);
         if(p==0)return 0;
-        String option=duplex ? ",\"duplex\":true" : "";
-        if(!socket.send("{\"type\":\"down\",\"press\":"+p+",\"beacon\":"+beacon+option+"}")) {
+        talk.setMuted(muted);
+        if(!talk.paused() && !sendDown(p)) {
             talk.end();
             return 0;
         }
-        if(!duplex)new Thread(()->record(p,false),"PhoneMic").start();
         return p;
+    }
+    private boolean sendDown(int p) {
+        String option=talk.duplex(p) ? ",\"duplex\":true" : "";
+        return socket.send("{\"type\":\"down\",\"press\":"+p+",\"beacon\":"+beacon+",\"voiceGrace\":true"+option+"}");
     }
     private synchronized void duplexState(int p,String state) {
         if(!talk.duplex(p))return;
         if("ready".equals(state)) {
-            if(talk.expired(now(),last)) { interruptTalk(p);return; }
+            long time=now();
+            if(timedOut(time))return;
+            if(talk.expired(time,last)) { interruptTalk(p);return; }
+            talk.silence(time,last);
             if(!talk.startDuplex(p))return;
             try {
                 desktopOutput=new VoiceReplyStream(error->interruptTalk(p),true);
@@ -370,30 +441,45 @@ final class Link extends WebSocketListener implements Decoder.Listener {
             if(duplex)aec=enableAec(mic);
             byte[] bytes=new byte[972];
             ByteBuffer header=ByteBuffer.wrap(bytes);
-            int seq=0,version=talk.muteVersion();
+            int seq=0,filled=0,version=talk.muteVersion();
             boolean recording=false;
             while(!closed && talk.id()==p) {
-                if(duplex && !talk.canSend(p,version)) {
+                if(!talk.canSend(p,version)) {
                     if(recording)mic.stop();
                     recording=false;
                     synchronized(this) {
-                        while(!closed && talk.id()==p && talk.muted())wait();
+                        while(!closed && talk.id()==p && (talk.muted() || talk.paused()))wait();
                         version=talk.muteVersion();
                     }
                     continue;
                 }
                 if(!recording) {
+                    filled=0;
                     mic.startRecording();
                     if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException();
                     recording=true;
                 }
-                int n=mic.read(bytes,12,960,AudioRecord.READ_BLOCKING);
-                if (n<=0) throw new IllegalStateException();
-                if (n!=960 || now()-last>350) continue;
+                // A stalled recorder must not trap a mute, release or network pause
+                // behind a native blocking read. Never reuse a partial frame after stop.
+                int n=mic.read(bytes,12+filled,960-filled,AudioRecord.READ_NON_BLOCKING);
+                if(n<0)throw new IllegalStateException();
+                filled+=n;
+                if(filled<960) {
+                    Thread.sleep(5);
+                    continue;
+                }
+                filled=0;
                 synchronized(this) {
-                    if (!closed && talk.canSend(p,version) && talk.hasMicRoom(socket.queueSize())) {
+                    if (closed || talk.id()!=p)return;
+                    long time=now();
+                    talk.silence(time,last);
+                    if(time-last>=TalkPress.FRESH_MS || !talk.canSend(p,version))continue;
+                    talk.captured(time);
+                    if (talk.hasMicRoom(socket.queueSize())) {
                         header.position(0);header.putInt(p).putInt(seq++).putInt(beacon);
-                        if(!socket.send(ByteString.of(bytes)))interruptTalk(p);
+                        // A full direct writer can reject just this frame. Never replay it
+                        // or infer authorization/connection loss from a dropped sample.
+                        socket.send(ByteString.of(bytes));
                     }
                 }
             }
@@ -417,6 +503,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     }
     synchronized void release() {
         int old=talk.end();
+        if(audioNotice)ui.audioPaused(old,audioNotice=false);
         if (old!=0) socket.send("{\"type\":\"up\",\"press\":"+old+"}");
         notifyAll();
         if(desktopOutput!=null) {
@@ -427,11 +514,12 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private synchronized void locked(Boolean sharing,Boolean tailnet,String peer) {
         if(closed)return;
         closeTransport();
-        ui.locked(sharing,tailnet,ready && pairing.matchesSavedDevice() ? pairing.origin : null,peer);
+        ui.locked(sharing,tailnet,ready && tls && pairing.matchesSavedDevice() ? pairing.origin : null,peer);
     }
     @Override public void fail(String reason) {fail(reason,false);}
     private synchronized void fail(String reason,boolean rejected) {
         if (closed) return;
+        if(recover && !rejected)resumeMic=talk.snapshot();
         closeTransport();
         ui.finish(reason,rejected);
     }

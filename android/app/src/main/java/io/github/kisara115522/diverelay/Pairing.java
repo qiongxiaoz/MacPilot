@@ -18,7 +18,8 @@ import org.json.JSONObject;
 
 final class Pairing {
     private final SharedPreferences store;
-    private final String alias;
+    final String alias;
+    final Context app;
     private String token;
     private final boolean enrolling;
     private boolean committed;
@@ -37,9 +38,11 @@ final class Pairing {
     static void forget(Context c) {
         String old=prefs(c).getString("alias",null);
         prefs(c).edit().clear().apply();
+        MacSockets.forget(c);
         discard(old);
     }
     Pairing(Context c,String raw) {
+        app=c.getApplicationContext();
         store=prefs(c);
         enrolling=raw!=null;
         uri=URI.create(enrolling?raw.trim():saved(c));
@@ -73,6 +76,11 @@ final class Pairing {
     }
 
     boolean headscale() {return !pin.isEmpty() && directAddress();}
+
+    boolean canResume(){
+        return !enrolling && "https".equals(uri.getScheme()) && origin.equals(store.getString("origin",""))
+                && pin.equals(store.getString("pin","")) && alias.equals(store.getString("alias",""));
+    }
 
     boolean matchesSavedDevice(){
         return !enrolling && origin.equals(store.getString("origin","")) &&
@@ -113,6 +121,7 @@ final class Pairing {
             if(!store.edit().putString("alias",alias).putString("origin",origin)
                     .putString("pin",pin).commit()) throw new IllegalStateException();
             committed=true;
+            MacSockets.forget(app);
             discard(old);
         }
     }

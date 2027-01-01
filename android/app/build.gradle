@@ -9,9 +9,10 @@ android {
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
         testInstrumentationRunner "io.github.kisara115522.diverelay.LoginInstrument"
         targetSdk 36
-        versionCode 33
-        versionName '0.6.20'
+        versionCode 35
+        versionName '0.7.1'
     }
+    sourceSets.main.java.srcDir("build/generated/directSources")
     sourceSets.main.assets.srcDir("build/generated/loginAssets")
     sourceSets.main.assets.srcDir("build/generated/voiceAssets")
     androidResources { noCompress += ['zip'] }
@@ -21,6 +22,17 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+// The independent APK owns its own UI, permissions and trust records.
+// Only compile the explicitly shared transport classes into MacPilot.
+tasks.register("directSources", Sync) {
+    from(rootProject.file('../p2p-lab/android/src/main/java')) {
+        ['Pairing','Online','Signal','Path','Negotiation','Mapping','StunBinding',
+         'TcpOpen','TcpTarget','DeviceKeys','TrustedDevice'].each { cls ->
+            include "lab/macpilot/${cls}.java"
+        }
+    }
+    into(layout.buildDirectory.dir('generated/directSources'))
 }
 tasks.register("loginAssets", Sync) {
     from(rootProject.file('../shared/login')) { include 'Viewer.html' }
@@ -65,9 +77,11 @@ tasks.register("voiceAssets", Sync) {
     from(tasks.named("prepareVoiceModel"))
     into(layout.buildDirectory.dir("generated/voiceAssets"))
 }
-tasks.named("preBuild").configure { dependsOn("loginAssets", "voiceAssets") }
+tasks.named("preBuild").configure { dependsOn("loginAssets", "voiceAssets", "directSources") }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    implementation 'io.github.webrtc-sdk:android:150.7871.10'
     implementation 'net.java.dev.jna:jna:5.18.1@aar'
     implementation 'com.alphacephei:vosk-android:0.3.75@aar'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'

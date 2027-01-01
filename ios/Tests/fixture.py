@@ -20,15 +20,35 @@ from lan import server_identity
 from pairing import Auth
 
 
+def test_frame():
+    try:
+        return subprocess.check_output([
+            "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360",
+            "-frames:v", "1", "-c:v", "libx264", "-profile:v", "baseline", "-f", "h264", "-"
+        ])
+    except FileNotFoundError:
+        # The Mac development environment also ships FFmpeg through PyAV.
+        from fractions import Fraction
+        import av
+        graph = av.filter.Graph()
+        source = graph.add("testsrc2", "size=640x360")
+        sink = graph.add("buffersink")
+        source.link_to(sink)
+        graph.configure()
+        frame = sink.pull()
+        encoder = av.CodecContext.create("libx264", "w")
+        encoder.width, encoder.height = frame.width, frame.height
+        encoder.pix_fmt, encoder.time_base = "yuv420p", Fraction(1, 30)
+        encoder.options = {"profile": "baseline"}
+        return b"".join(bytes(packet) for packet in encoder.encode(frame) + encoder.encode(None))
+
+
 class Synthetic(Screen):
     def __init__(self):
         super().__init__("unused", 640, 1)
         # Use a static synthetic frame. Convert alternate 3-byte separator form
         # to the Mac host's 4-byte Annex B convention.
-        frame = subprocess.check_output([
-            "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360",
-            "-frames:v", "1", "-c:v", "libx264", "-profile:v", "baseline", "-f", "h264", "-"
-        ])
+        frame = test_frame()
         self.nals = b"".join(b"\x00\x00\x00\x01" + n for n in re.split(b"\x00\x00\x00?\x01", frame) if n)
 
     async def recv(self):
@@ -51,8 +71,12 @@ class SilentDuplex(DuplexAudio):
 class TestSession(SocketSession):
     """Never delegate Skydive requests to the Mac desktop helper."""
 
+    pause_until = 0.
+
     def send(self, **payload):
         if payload.get("type") == "tick":
+            if asyncio.get_running_loop().time() < self.pause_until:
+                return
             payload["skydive"] = True
         super().send(**payload)
 
@@ -72,6 +96,7 @@ class TestSession(SocketSession):
 class VolatileDevices:
     def __init__(self):
         self.keys = set()
+        self.recovery = set()
 
     def known(self, key):
         return key in self.keys
@@ -88,7 +113,7 @@ class TestAuth(Auth):
     scenario = "x"
 
     def allowed(self, hello, pub):
-        for mode in ("L", "D", "C", "A", "R", "P", "B", "T"):
+        for mode in ("L", "D", "C", "A", "R", "P", "B", "T", "H"):
             if hello.get("token") == mode * 32:
                 self.token = mode * 32
                 self.scenario = mode
@@ -126,6 +151,10 @@ async def socket(request):
         await ws.close(code=1008)
         return ws
     auth.commit(*accepted)
+    if auth.scenario == "H":
+        devices.recovery.add(accepted[0])
+    if accepted[0] in devices.recovery:
+        auth.scenario = "B"
     print("verified", accepted[1], flush=True)
     await ws.send_json({"type": "ready"})
     if auth.scenario not in ("x","R","P","B","T"):
@@ -145,6 +174,8 @@ async def socket(request):
     if auth.scenario in ("B","T"):
         session.voice.mode = "mobile"  # Meter sink constructed above, with no hardware stream.
         request.app["duplex"]["meter"] = session.voice
+        if accepted[0] in devices.recovery:
+            request.app["duplex"]["recovery"] = session
         host = SimpleNamespace(auth=auth, device=accepted[0], session=session, duplex_enabled=True,
                                done=asyncio.Event(), codex_links=set(), codex_device=None, check_lock=lambda force=False: False)
         session.duplex = SilentDuplex(host, session, accepted[0])
@@ -221,6 +252,16 @@ async def certificate(_):
     return web.Response(body=ssl.PEM_cert_to_DER_cert(pem), headers={"X-Leaf-Digest": pin})
 
 
+async def gap(request):
+    # Only affect the synthetic recovery scenario on this loopback-only server.
+    session = request.app["duplex"].get("recovery")
+    if not session or session.finished.is_set():
+        raise web.HTTPConflict()
+    duration = {"brief": .55, "pause": 1.8, "disconnect": 6.5}[request.match_info["kind"]]
+    session.pause_until = asyncio.get_running_loop().time() + duration
+    return web.Response(status=204)
+
+
 async def health(request):
     meter = request.app["duplex"].get("meter")
     return web.Response(text="diverelay-test", headers={"X-Test-Spaces": ",".join(request.app["swipes"]),
@@ -234,6 +275,7 @@ if __name__ == "__main__":
     app["pointer"] = {}
     app["duplex"] = {}
     app.router.add_get("/fixture", health)
+    app.router.add_post("/fixture/gap/{kind:brief|pause|disconnect}", gap)
     app.router.add_get("/certificate", certificate)
     app.router.add_get("/stream", socket)
     app.router.add_get("/codex-voice", voice)
