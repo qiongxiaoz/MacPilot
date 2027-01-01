@@ -26,6 +26,7 @@ struct Dashboard:View {
     @AppStorage("setupStep") private var setupStep=0
     @State private var revoke:String?
     @State private var directChange:(id:String,grant:Bool)?
+    @State private var loginChange:DirectGrants.LoginChange?
     @State private var copied=false
     @State private var confirmStop=false
     @State private var confirmInput=false
@@ -123,7 +124,21 @@ struct Dashboard:View {
             GuideArticle(model:model,topic:topic)
         }
         .onChange(of:page) { _,newPage in model.visiblePage=newPage }
-        .onChange(of:model.online) { _,online in if !online {directChange=nil} }
+        .onChange(of:model.online) { _,online in if !online {directChange=nil;loginChange=nil} }
+        .onChange(of:model.locked) { _,locked in if locked {loginChange=nil} }
+        .alert(loginChange?.grant == true ? tr("允许这部手机在锁屏时登录？") : tr("撤销这部手机的锁屏登录？"),
+               isPresented:Binding(get:{loginChange != nil},set:{if !$0 {loginChange=nil}}),
+               presenting:loginChange) { change in
+            Button(change.grant ? tr("在 Mac 上验证") : tr("撤销登录权限"),
+                   role:change.grant ? nil : .destructive) {
+                model.changeLogin(change)
+            }.disabled(model.verifyingLogin || model.loginChange(for:change.id) != change)
+            Button(tr("取消"),role:.cancel){}
+        } message:{ change in
+            Text(change.id.uppercased()+"\n"+(change.grant
+                ? tr("请核对手机编号。授权后，手机可通过公网直连使用屏幕共享登录这台 Mac。每次登录仍需验证指纹并输入 Mac 账户密码。")
+                : tr("这部手机的锁屏登录权限将被撤销。公网直连和局域网配对不变。")))
+        }
         .alert(directChange?.grant == true ? tr("允许这部手机公网直连？") : tr("撤销这部手机的公网授权？"),
                isPresented:Binding(get:{directChange != nil},set:{if !$0 {directChange=nil}}),
                presenting:directChange) { change in
@@ -332,7 +347,7 @@ struct Dashboard:View {
                 Text(tr("公网授权已满，请先撤销一部手机的公网授权。")).foregroundStyle(coral)
             }
             if model.p2pGrants?.failed == true {
-                Text(tr("未能更新公网授权。请检查直连设置后重试。")).foregroundStyle(coral)
+                Text(tr("未能更新手机授权。请检查直连设置后重试。")).foregroundStyle(coral)
             }
             ForEach(model.devices,id:\.self){id in phoneCard(id)}
             Button(tr("添加另一部手机")){copied=false;model.send("pair")}
@@ -364,6 +379,24 @@ struct Dashboard:View {
                         directChange=(id,!allowed)
                     }.disabled(model.directGrantCommand(for:id,grant:!allowed) == nil)
                 }
+                if allowed {
+                    let loginAllowed=grants.loginGranted.contains(id)
+                    let change=model.loginChange(for:id)
+                    HStack {
+                        Label(loginAllowed ? tr("锁屏登录已授权") : tr("锁屏登录未授权"),systemImage:"lock.desktopcomputer")
+                            .foregroundStyle(loginAllowed ? mint : secondary)
+                        Spacer()
+                        Button(loginAllowed ? tr("撤销登录权限") : tr("允许锁屏登录")) {
+                            loginChange=change
+                        }.disabled(model.verifyingLogin || change == nil)
+                    }
+                    if !loginAllowed && change == nil && model.online && !model.p2p.address.isEmpty && !model.locked {
+                        Text(model.loginGrantMode
+                            ? tr("请更新安卓端并设置指纹，再用这部手机在同一 Wi-Fi 下重新连接一次。")
+                            : tr("请先选择「同一网络」，关闭「仅工具和文件」，再启动主机。"))
+                            .font(.callout).foregroundStyle(secondary).fixedSize(horizontal:false,vertical:true)
+                    }
+                }
             }
         }.padding(14).background(card,in:RoundedRectangle(cornerRadius:13))
     }
@@ -378,19 +411,21 @@ struct Dashboard:View {
                 Label(model.sharingDetected ? tr("检测到系统屏幕共享服务") : model.checkedSharing ? tr("未检测到系统屏幕共享") : tr("正在检查系统服务"),
                       systemImage:model.sharingDetected ? "checkmark.circle" : "exclamationmark.circle")
                     .foregroundStyle(model.sharingDetected ? mint:coral)
-                Text(tr("在系统设置的「通用 → 共享」中打开屏幕共享，访问范围选「仅这些用户」，只添加自己的 Mac 账号。保留 Mac 账户认证，使用 Tailscale 私网连接。"))
+                Text(tr("在「系统设置 → 通用 → 共享」中打开屏幕共享，访问范围选「仅这些用户」，只添加自己的 Mac 账户。无需开启 VNC 密码或 SSH。"))
                     .font(.callout).foregroundStyle(secondary).fixedSize(horizontal:false,vertical:true)
                 HStack {
                     Button(tr("打开共享设置")){model.openSharingSettings()}.buttonStyle(ActionStyle(primary:true))
                     Button(tr("重新检查")){model.checkSharing()}.buttonStyle(ActionStyle())
                 }
             }.padding(15).background(card,in:RoundedRectangle(cornerRadius:15))
-            if model.network != "tailnet" {
-                Text(tr("屏幕共享用于远程登录锁定的 Mac。选择 Tailscale 域名模式配对后，仅对自己的账户开启。IP 直连和同一网络模式下，请先在 Mac 本机解锁。"))
-                    .font(.callout).fixedSize(horizontal:false,vertical:true)
-            }
+            Text(tr("公网直连")).font(.headline)
+            Text(tr("选择「同一网络」，关闭「仅工具和文件」，开启公网直连。在「手机」中授权公网直连。用安卓手机在同一 Wi-Fi 下重新连接一次，再回到该手机的卡片，点「允许锁屏登录」并在 Mac 本机验证。"))
+                .font(.callout).fixedSize(horizontal:false,vertical:true)
+            Button(tr("管理手机授权")){page=1}.buttonStyle(ActionStyle())
+            Text(tr("使用 Tailscale 私网时，两端登录同一账号并选择 Tailscale 域名模式配对。"))
+                .font(.callout).fixedSize(horizontal:false,vertical:true)
             Text(tr("验证远程访问")).font(.headline)
-            Text(tr("1. 两端登录同一 Tailscale 账号，选择 Tailscale 域名模式配对。\n\n2. Mac 锁屏后，手机点「连接 Mac → 在 App 内登录」，使用自己的 Mac 账户并选择当前桌面。\n\n3. 解锁后自动切回高清。多屏时可切换视图。断开或切到后台可能使 Mac 重新锁屏。"))
+            Text(tr("保持 Mac 唤醒并锁屏。在手机点「连接 Mac → 在 App 内登录」，公网直连时先验证指纹，再输入 Mac 账户密码并选择当前桌面。无法唤醒睡眠中的 Mac 或解锁 FileVault。"))
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
             Text(tr("仅在可信网络中使用屏幕共享。请关闭手机 Wi-Fi，通过移动网络验证连接。"))
                 .foregroundStyle(secondary).font(.caption).fixedSize(horizontal:false,vertical:true)

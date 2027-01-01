@@ -27,6 +27,11 @@ enum ResumeRoute {
         return "wifi".equals(network) ? TRY_ORIGINAL : ORIGINAL;
     }
 
+    static ResumeRoute login(boolean resume,boolean provisioned,String network){
+        return resume && provisioned && ("wifi".equals(network) || "cellular".equals(network))
+                ? DIRECT : WAIT_NETWORK;
+    }
+
     static boolean denied(Throwable cause){
         for(int i=0;cause!=null && i<10;i++,cause=cause.getCause()){
             if(cause instanceof javax.net.ssl.SSLException || cause instanceof SecurityException ||

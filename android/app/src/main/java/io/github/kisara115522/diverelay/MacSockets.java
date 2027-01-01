@@ -58,6 +58,17 @@ final class MacSockets extends WebSocketListener implements WebSocket {
         return socket;
     }
 
+    // Deliberately kept out of the generic path list. Never open a LAN websocket
+    // or accept a destination supplied by a peer for a direct system login.
+    private static final String LOGIN="/screen-login";
+    static WebSocket login(Pairing pair,WebSocketListener listener){
+        if(!pair.canResume())throw new SecurityException();
+        Request request=new Request.Builder().url(pair.origin+LOGIN).build();
+        MacSockets socket=new MacSockets(pair,Link.HTTP,request,listener);
+        profiles.execute(socket::start);
+        return socket;
+    }
+
     private final Pairing pair;
     private final OkHttpClient client;
     private final Request request;
@@ -94,7 +105,9 @@ final class MacSockets extends WebSocketListener implements WebSocket {
         try {
             String profile=DirectStore.load(pair.app,pair.alias);
             String host=pair.uri.getHost();
-            preference=ResumeRoute.select(pair.canResume(),profile!=null,profile==null?"unknown":network(),
+            preference=LOGIN.equals(request.url().encodedPath()) ?
+                    ResumeRoute.login(pair.canResume(),profile!=null,network()) :
+                    ResumeRoute.select(pair.canResume(),profile!=null,profile==null?"unknown":network(),
                     LanIdentity.isPrivateHost(host) || host.endsWith(".ts.net"));
             configured=preference!=ResumeRoute.ORIGINAL;
             if(preference==ResumeRoute.WAIT_NETWORK){

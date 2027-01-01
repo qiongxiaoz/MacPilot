@@ -131,6 +131,44 @@ class DirectTests(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertIsNone(self.host.session)
 
+    async def test_direct_login_mux_requires_both_proofs_before_contacting_screen_sharing(self):
+        self.host.args.lan = "auto"
+        self.host.args.display = 1
+        self.enterContext(patch("aiohttp.ClientSession.post", side_effect=ConnectionError))
+        self.enterContext(patch("mac_session.sharing_enabled", return_value=True))
+        self.enterContext(patch("mac_session.login_locked", return_value=True))
+        self.enterContext(patch("mac_session.display_layout", return_value=[]))
+        provision(self.folder/"directory.auth")
+        direct = self.host.direct = DirectHost(self.host, lambda *a, **kw: None, self.folder)
+        self.addAsyncCleanup(direct.stop)
+        await direct.configure("https://example.test")
+        self.assertTrue(await direct.grant(self.pub))
+        bio = ec.generate_private_key(ec.SECP256R1())
+        point = bio.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        self.assertTrue(self.devices.offer_login_key(self.pub, point))
+        self.assertTrue(await direct.change_login(self.pub, hashlib.sha256(point).hexdigest()))
+        self.host.lock_signal = True
+        direct.active = direct.phones[self.pub]
+        writer = AsyncMock()
+        writer.close = lambda: None
+        connect = self.enterContext(patch("screen_login.asyncio.open_connection",
+                                         return_value=(asyncio.StreamReader(), writer)))
+        await self.start(path=b"/screen-login")
+        for key, question, answer, context in (
+                (self.key, "challenge", "proof", "DiveRelay/v1|"),
+                (bio, "unlockChallenge", "unlockProof", "MacPilot/login/v1|")):
+            msg = json.loads((await self.read())[1])
+            self.assertEqual(msg["type"], question)
+            connect.assert_not_called()
+            sig = key.sign((context+msg["nonce"]).encode(), ec.ECDSA(hashes.SHA256()))
+            self.send(b"T", json.dumps(dict(type=answer, signature=base64.b64encode(sig).decode())).encode())
+        status = json.loads((await self.read())[1])
+        self.assertTrue(status["locked"])
+        self.assertEqual(status["sequence"], 1)
+        connect.assert_awaited_once_with("127.0.0.1", 5900)
+        self.send(b"T", b"ack:1")
+        self.send(b"C", struct.pack("!H", 1000))
+
     async def mock_voice(self):
         async def run(call, folder):
             await call.link.ready(call.ws)

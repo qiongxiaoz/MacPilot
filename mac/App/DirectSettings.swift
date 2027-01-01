@@ -5,25 +5,51 @@ struct DirectGrants {
     let devices:Set<String>
     let remaining:Int
     let failed:Bool
+    let loginGranted:Set<String>
+    private let loginKeys:[String:String]
 
-    private static func validID(_ id:String) -> Bool {
-        id.utf8.count == 16 && id.allSatisfy { "0123456789abcdef".contains($0) }
+    struct LoginChange:Equatable {
+        let id:String
+        fileprivate let fingerprint:String?
+        var grant:Bool {fingerprint != nil}
+    }
+
+    private static func validHex(_ value:String,length:Int) -> Bool {
+        value.utf8.count == length && value.allSatisfy { "0123456789abcdef".contains($0) }
     }
 
     init?(_ message:[String:Any]) {
         guard let ids=message["devices"] as? [String],
-              ids.allSatisfy(Self.validID),
+              ids.allSatisfy({Self.validHex($0,length:16)}),
               let remaining=message["remaining"] as? Int, remaining>=0 else {return nil}
         self.devices=Set(ids)
         self.remaining=remaining
         self.failed=message["failed"] as? Bool ?? false
+        let grants=message["loginGranted"] as? [String]
+        self.loginGranted=Set(grants ?? []).intersection(devices)
+        let keys=message["loginKeys"] as? [String:String] ?? [:]
+        self.loginKeys=grants == nil ? [:] : keys.filter { Self.validHex($0.value,length:64) }
     }
 
     func command(for id:String,grant:Bool,paired:[String],enabled:Bool,locked:Bool) -> String? {
-        guard !locked, Self.validID(id), paired.filter({$0 == id}).count == 1,
+        guard !locked, Self.validHex(id,length:16), paired.filter({$0 == id}).count == 1,
               grant != devices.contains(id) else {return nil}
         if grant && (!enabled || remaining==0) {return nil}
         return (grant ? "p2p-grant " : "p2p-revoke ")+id
+    }
+
+    func loginChange(for id:String,paired:[String],enabled:Bool,locked:Bool) -> LoginChange? {
+        guard !locked, devices.contains(id), paired.filter({$0 == id}).count == 1 else {return nil}
+        if loginGranted.contains(id) {return LoginChange(id:id,fingerprint:nil)}
+        guard enabled, let fingerprint=loginKeys[id] else {return nil}
+        return LoginChange(id:id,fingerprint:fingerprint)
+    }
+
+    func loginCommand(_ change:LoginChange,authenticated:Bool,paired:[String],enabled:Bool,locked:Bool) -> String? {
+        guard change == loginChange(for:change.id,paired:paired,enabled:enabled,locked:locked) else {return nil}
+        guard let fingerprint=change.fingerprint else {return "login-revoke "+change.id}
+        guard authenticated else {return nil}
+        return "login-grant "+change.id+" "+fingerprint
     }
 }
 

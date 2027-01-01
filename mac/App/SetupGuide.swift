@@ -205,7 +205,7 @@ struct SetupGuide: View {
             Text(tr("允许辅助功能后，在手机点「操控」。单指滑动移动鼠标，轻点在指针处单击，长按后滑动拖拽。双指平移或缩放。"))
             Button(tr("打开辅助功能")) { model.privacy("Accessibility") }.buttonStyle(ActionStyle())
             Divider()
-            Text(tr("屏幕共享用于远程登录锁定的 Mac。选择 Tailscale 域名模式配对后，仅对自己的账户开启。IP 直连和同一网络模式下，请先在 Mac 本机解锁。"))
+            Text(tr("在「远程登录」中配置屏幕共享。使用公网直连时，请在「手机」中单独授权锁屏登录。也可使用 Tailscale 域名模式。"))
             Button(tr("设置远程登录")) { leave(3) }.buttonStyle(ActionStyle())
             Text(tr("登录时启动可在进入 Mac 账户后打开主机。自动切换输入会影响使用系统麦克风的其他应用。两项都可在「设置」关闭。"))
             Button(tr("打开主机设置")) { leave(2) }.buttonStyle(ActionStyle())

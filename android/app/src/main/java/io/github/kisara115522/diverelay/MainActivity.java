@@ -73,6 +73,7 @@ public final class MainActivity extends Activity {
     Link link;
     MacLoginDialog desktop;
     String verifiedOrigin,verifiedPeer;
+    boolean directLogin;
     long lockedAt;
     int width=16,height=10;
     boolean chrome=true,live,floating;
@@ -375,7 +376,8 @@ public final class MainActivity extends Activity {
             String guidance=Boolean.FALSE.equals(screenSharing) ?
                 tr("未检测到系统屏幕共享。请先在 Mac 上开启，仅允许自己的账户。") :
                 screenSharing==null ? tr("请点「检查并重连」，重新获取 Mac 状态。") :
-                !Boolean.TRUE.equals(tailnet) ? tr("内置登录仅适用于 Tailscale 域名模式。使用 IP 直连或同一网络时，请先在 Mac 上解锁。") :
+                directLogin && verifiedOrigin!=null ? tr("先用手机指纹验证，再输入 Mac 账户密码。密码不会保存。") :
+                !directLogin && !Boolean.TRUE.equals(tailnet) ? tr("请在 Mac 上为这部手机开启公网直连和锁屏登录，再点「检查并重连」。") :
                 verifiedOrigin==null ? tr("登录会话已结束。请点「检查并重连」确认 Mac 当前状态。") :
                 verifiedPeer==null || verifiedPeer.isEmpty() ? tr("请更新 Mac 主机并确认 Tailscale 已连接，再点「检查并重连」。") :
                 tr("画面与语音已暂停。登录正在运行 Skydive 的 Mac 用户后，可切回高清。");
@@ -409,7 +411,7 @@ public final class MainActivity extends Activity {
                 startActivity(new Intent(this,CodexVoiceActivity.class));
             }),lp(MATCH,dp(52),12));
             LinearLayout row=box(false);
-            grow(row,button(canLaunch && hasViewer()?tr("其他查看器"):lockNotice?tr("登录设置"):tr("远程登录"),false,v->{
+            grow(row,button(canLaunch && !directLogin && hasViewer()?tr("其他查看器"):lockNotice?tr("登录设置"):tr("远程登录"),false,v->{
                 if(lockNotice)loginGuide();else requestLogin();
             }));gap(row,10);
             grow(row,button(tr("管理配对"),false,v->manage()));
@@ -498,7 +500,7 @@ public final class MainActivity extends Activity {
     void requestLogin(){
         if(!foreground || live || link!=null || connecting || desktop!=null)return;
         cancelRetry();
-        if(RemoteLogin.host(Pairing.saved(this),null)==null){loginGuide();return;}
+        if(Pairing.saved(this).isEmpty()){loginGuide();return;}
         checkOnce=true;loginRequested=true;connect(null);
         if(connecting)help.setText(tr("正在检查 Mac，已解锁时直接进入桌面…"));
         else loginRequested=false;
@@ -506,23 +508,25 @@ public final class MainActivity extends Activity {
 
     boolean canSignIn(){
         return foreground && lockNotice && Boolean.TRUE.equals(screenSharing)
-            && Boolean.TRUE.equals(tailnet) && verifiedOrigin!=null && verifiedPeer!=null && !verifiedPeer.isEmpty()
-            && verifiedOrigin.equals(Pairing.saved(this)) && Link.now()-lockedAt<120000
-            && RemoteLogin.host(verifiedOrigin,true)!=null;
+            && verifiedOrigin!=null && verifiedOrigin.equals(Pairing.saved(this)) && Link.now()-lockedAt<120000
+            && (directLogin || Boolean.TRUE.equals(tailnet) && verifiedPeer!=null && !verifiedPeer.isEmpty()
+                && RemoteLogin.host(verifiedOrigin,true)!=null);
     }
     void confirmLogin(){
         cancelRetry();
         if(!canSignIn()){requestLogin();return;}
         String origin=verifiedOrigin;
+        boolean direct=directLogin;
         new android.app.AlertDialog.Builder(this)
             .setTitle(tr("连接 Mac 屏幕共享"))
-            .setMessage(RemoteLogin.host(origin,true)+tr("\n\n请确认这是你自己的 Mac。登录组件通过 Tailscale 直连此主机，仅本次使用密码。解锁后自动切回高清。断开或切到后台可能使 Mac 重新锁屏。"))
+            .setMessage(direct ? java.net.URI.create(origin).getHost()+tr("\n\n请确认这是你配对的 Mac。指纹验证后，在加密直连中输入 Mac 账户密码。密码仅本次使用，解锁后自动切回高清。断开或切到后台可能使 Mac 重新锁屏。") :
+                RemoteLogin.host(origin,true)+tr("\n\n请确认这是你自己的 Mac。登录组件通过 Tailscale 直连此主机，仅本次使用密码。解锁后自动切回高清。断开或切到后台可能使 Mac 重新锁屏。"))
             .setPositiveButton(tr("继续"),(d,i)->{
-                if(!canSignIn() || !origin.equals(verifiedOrigin) || desktop!=null){
+                if(!canSignIn() || !origin.equals(verifiedOrigin) || direct!=directLogin || desktop!=null || connecting || link!=null){
                     problem(tr("状态已变化，请重新检查 Mac"),"login");return;
                 }
                 try{
-                    desktop=new MacLoginDialog(this,origin,verifiedPeer,new MacLoginDialog.Events(){
+                    desktop=new MacLoginDialog(this,origin,verifiedPeer,direct,new MacLoginDialog.Events(){
                         public void checkDesktop(){
                             if(!foreground || !origin.equals(Pairing.saved(MainActivity.this))) {
                                 endLogin();return;
@@ -552,7 +556,7 @@ public final class MainActivity extends Activity {
         boolean available=host!=null && Boolean.TRUE.equals(screenSharing) && hasViewer();
         String info=tr("在 Mac 打开「系统设置 → 通用 → 共享 → 屏幕共享」，仅允许自己的账号。")
             +tr("\n\n请先检查 Mac 状态。锁屏时使用内置登录，已解锁时直接进入桌面。");
-        if(host==null)info+=tr("\n\n外出连接需要先在 Mac 旁通过 Tailscale 配对。");
+        if(host==null)info+=tr("\n\n先用同一 Wi-Fi 连接一次，再在 Mac 上单独授权这部手机的公网直连和锁屏登录。");
         else info+="\n\n"+host+"  ·  5900";
         android.app.AlertDialog.Builder guide=new android.app.AlertDialog.Builder(this)
             .setTitle(available?tr("使用远程桌面登录"):tr("远程登录准备")).setMessage(info)
@@ -562,7 +566,7 @@ public final class MainActivity extends Activity {
                 .setPrimaryClip(android.content.ClipData.newPlainText("Mac",host));
         });
         if(available)guide.setPositiveButton(tr("选择应用"),(d,i)->openViewer(saved));
-        else if(host!=null)guide.setPositiveButton(canSignIn()?tr("在 App 内登录"):tr("检查并重连"),(d,i)->{
+        else if(!saved.isEmpty())guide.setPositiveButton(canSignIn()?tr("在 App 内登录"):tr("检查并重连"),(d,i)->{
             if(canSignIn())confirmLogin();else requestLogin();
         });
         guide.show();
@@ -1048,10 +1052,12 @@ public final class MainActivity extends Activity {
         final int generation;
         Listener(int id){generation=id;}
         void post(Runnable action){ui.post(()->{if(generation==screenId)action.run();});}
-        public void locked(Boolean sharing,Boolean privateNetwork,String verified,String peer){post(()->{
+        public void locked(Boolean sharing,Boolean privateNetwork,String verified,String peer,boolean direct){post(()->{
             dismissPilot();
             boolean requested=loginRequested;
             loginRequested=false;
+            if(desktop!=null && (direct || desktop.direct))endLogin();
+            directLogin=direct;
             verifiedPeer=peer;
             cancelRetry();link=null;
             lockNotice=true;screenSharing=sharing;tailnet=privateNetwork;
@@ -1420,7 +1426,7 @@ public final class MainActivity extends Activity {
     }
     boolean textAllowed(){
         return live && controlling && foreground && link!=null && heldPress==0 && codex==null &&
-            pilot==null && desktop==null && voicePicker==null;
+            pilot==null && (desktop==null || desktop.directPlaying()) && voicePicker==null;
     }
     boolean desktopClick(Link current,double x,double y){
         if(current!=link || !current.pointer("click",x,y))return false;
@@ -1764,6 +1770,7 @@ public final class MainActivity extends Activity {
         if(pilot!=null)pilot.pauseVoice();
         spaceSwipe.cancel();
         foreground=false;release();
+        if(desktop!=null && desktop.direct && !desktop.directPlaying())desktop.background();
         if(live && controlling)setControl(false);
         super.onPause();
     }

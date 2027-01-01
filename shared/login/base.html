@@ -31,6 +31,23 @@ label{font-size:14px;color:#c5d2d1}
 #keybox{display:flex;gap:6px;padding:0 12px 6px;background:#0b1113}
 #keybox input{margin:0;min-width:0}
 #keybox button{width:auto;font-size:14px;white-space:nowrap}
+#desktop.direct #bar{justify-content:flex-end;padding:4px 12px 0}
+#desktop.direct #bar button{font-size:13px;min-height:36px;padding:6px 12px;background:transparent;color:#b7cbc7}
+#desktop.direct #keybox{padding:8px 12px max(10px,env(safe-area-inset-bottom));gap:8px;align-items:stretch}
+#desktop.direct #keybox>*{height:56px;border-radius:14px;font-size:16px}
+#desktop.direct #keys{flex:1;padding:0 12px;border:1px solid #49635e;caret-color:#83f1c6}
+#desktop.direct #keys::placeholder{color:#c8d8d5;font-size:14px}
+#desktop.direct #keys:focus{outline:2px solid #83f1c6;outline-offset:-2px}
+#desktop.direct #enter{min-width:76px;background:#83f1c6;color:#0b1613}
+@media(max-height:340px){
+  #desktop.direct #bar{display:none}
+  #desktop.direct #keybox{padding:4px 8px}
+  #desktop.direct #keybox>*{height:46px}
+}
+@media(max-width:360px){
+  #desktop.direct #keybox{padding-inline:6px;gap:5px}
+  #desktop.direct #keybox button{min-width:54px;padding-inline:9px}
+}
 @media(max-height:370px){main{align-items:flex-start}p{margin:4px 0}h1{font-size:20px}}
 </style>
 </head>

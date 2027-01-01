@@ -31,21 +31,25 @@ class Console:
         self.yes = c_void_p.in_dll(cf, "kCFBooleanTrue")
         self.no = c_void_p.in_dll(cf, "kCFBooleanFalse")
 
-    def locked(self):
+    def screen_lock(self):
+        """True for this user's lock screen. Unknown or switched users cannot log in."""
         session = self.session()
         if not session:
-            return True
+            return None
         try:
-            lock = self.value(session, self.lock)
-            if lock and not self.equal(lock, self.no):
-                return True
             for key in (self.console, self.logged_in):
                 value = self.value(session, key)
                 if not value or not self.equal(value, self.yes):
-                    return True
-            return False
+                    return None
+            lock = self.value(session, self.lock)
+            if not lock or self.equal(lock, self.no):
+                return False
+            return True if self.equal(lock, self.yes) else None
         finally:
             self.release(session)
+
+    def locked(self):
+        return self.screen_lock() is not False
 
 
 @lru_cache(maxsize=1)
@@ -60,6 +64,13 @@ def is_locked():
         return _console().locked()
     except (AttributeError, OSError):
         return True
+
+
+def login_locked():
+    try:
+        return sys.platform == "darwin" and _console().screen_lock() is True
+    except (AttributeError, OSError):
+        return False
 
 
 def sharing_enabled():

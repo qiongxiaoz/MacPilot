@@ -1,6 +1,7 @@
 import SwiftUI
 import ServiceManagement
 import ApplicationServices
+import LocalAuthentication
 
 @MainActor
 final class HostModel: ObservableObject {
@@ -51,6 +52,8 @@ final class HostModel: ObservableObject {
     @Published private(set) var p2pOrigin=""
     @Published private(set) var p2p=DirectSettings()
     @Published private(set) var p2pGrants:DirectGrants?
+    @Published private var loginVerification:(id:UUID,context:LAContext)?
+    var verifyingLogin:Bool {loginVerification != nil}
     @Published var boundAddress=""
     @Published var networkAction=""
     var hasNetworkIssue:Bool {!networkAction.isEmpty && !error.isEmpty}
@@ -245,6 +248,7 @@ final class HostModel: ObservableObject {
     }
 
     private func syncP2P() {
+        cancelLoginVerification()
         p2p=DirectSettings(enabled:p2pEnabled,address:p2pOrigin)
         if online {send(p2p.command)}
     }
@@ -253,6 +257,45 @@ final class HostModel: ObservableObject {
         guard online else {return nil}
         return p2pGrants?.command(for:id,grant:grant,paired:devices,
                                   enabled:p2pEnabled && !p2p.address.isEmpty,locked:locked)
+    }
+
+    var loginGrantMode:Bool {network == "lan" && !toolsOnly}
+    private var loginGrantEnabled:Bool {loginGrantMode && p2pEnabled && !p2p.address.isEmpty}
+
+    func loginChange(for id:String) -> DirectGrants.LoginChange? {
+        guard online, !asleep else {return nil}
+        return p2pGrants?.loginChange(for:id,paired:devices,enabled:loginGrantEnabled,locked:locked)
+    }
+
+    private func cancelLoginVerification() {
+        guard let pending=loginVerification else {return}
+        loginVerification=nil
+        pending.context.invalidate()
+    }
+
+    func changeLogin(_ change:DirectGrants.LoginChange) {
+        guard !verifyingLogin, loginChange(for:change.id) == change else {return}
+        let unverified=tr("未通过 Mac 本机验证，锁屏登录授权未更改。")
+        if error==unverified {error=""}
+        if !change.grant {submitLogin(change,authenticated:false);return}
+        let context=LAContext(), id=UUID()
+        loginVerification=(id,context)
+        let reason=tr("允许以下手机通过公网登录锁定的 Mac")+" · "+change.id.uppercased()
+        context.evaluatePolicy(.deviceOwnerAuthentication,localizedReason:reason) { [weak self] ok,_ in
+            DispatchQueue.main.async {
+                guard let self, self.loginVerification?.id == id else {return}
+                self.cancelLoginVerification()
+                guard ok else {self.error=unverified;return}
+                self.submitLogin(change,authenticated:true)
+            }
+        }
+    }
+
+    private func submitLogin(_ change:DirectGrants.LoginChange,authenticated:Bool) {
+        guard online, !asleep, let command=p2pGrants?.loginCommand(
+            change,authenticated:authenticated,paired:devices,
+            enabled:loginGrantEnabled,locked:locked) else {return}
+        send(command)
     }
 
     private func syncDuplex() {
@@ -381,7 +424,7 @@ final class HostModel: ObservableObject {
     func suspend(locked lock:Bool?=nil, sleep:Bool?=nil) {
         if let lock {
             locked=lock
-            if lock {pointer.cancel();clearDesktopText();pairLink="";speaking=false;streaming=false}
+            if lock {cancelLoginVerification();pointer.cancel();clearDesktopText();pairLink="";speaking=false;streaming=false}
             send(lock ? "screen-lock":"screen-unlock")
         }
         if let sleep {asleep=sleep}
@@ -530,15 +573,18 @@ final class HostModel: ObservableObject {
             p2p.update(state,route:m["route"] as? String,stats:m["stats"] as? String)
         case "p2p_grants":
             guard online else {return}
+            cancelLoginVerification()
             p2pGrants=DirectGrants(m)
         case "status":
             let wasLocked=locked
             locked=m["locked"] as? Bool ?? true
-            if locked {pairLink=""}
+            if locked {cancelLoginVerification();pairLink=""}
             if wasLocked && !locked && !toolsOnly && mode=="mobile" && switchMic {changeInput()}
             let previousDevice=active
             active=m["active"] as? String ?? ""
-            devices=m["devices"] as? [String] ?? []
+            let paired=m["devices"] as? [String] ?? []
+            if devices != paired {cancelLoginVerification()}
+            devices=paired
             speaking=m["speaking"] as? Bool ?? false
             duplexActive=m["duplexActive"] as? Bool ?? false
             voiceBlocksInput=m["voiceBlocksInput"] as? Bool ?? speaking
@@ -676,6 +722,7 @@ final class HostModel: ObservableObject {
         send("cancel")
     }
     func stop(explicit:Bool=true,restoreAudio:Bool=false) {
+        cancelLoginVerification()
         clearDesktopText()
         pointer.cancel()
         if explicit {defaults.set(false,forKey:"resume");wasRunning=false}

@@ -12,9 +12,9 @@ import sys
 from types import SimpleNamespace
 
 import aiohttp
+import mac_session
 
 from direct_stream import Multiplexer
-from pairing import HOME
 
 # Share the independently exercised direct transport. The app bundle has these
 # modules frozen, so never add an external import location on installed hosts.
@@ -54,7 +54,11 @@ class DirectoryLink(Link):
 
 class DirectHost:
     """One explicit discovery grant per LAN identity, independent of the LAN pairing."""
-    def __init__(self, host, emit, folder=HOME/"Direct"):
+    def __init__(self, host, emit, folder=None):
+        # Reconciliation retires records absent from the pairing DB. Never
+        # compare a custom --state-dir (e.g. smoke tests) to the user's grants.
+        if folder is None:
+            folder = host.args.state_dir / "Direct"
         self.host, self.emit, self.folder = host, emit, folder
         self.devices = host.auth.devices
         self.origin = self.last = None
@@ -64,6 +68,7 @@ class DirectHost:
         self.phones = {}
         self.active = None
         self.voice_tasks = set()
+        self.login_changed = None
 
     def status(self, state, route=""):
         if self.last != (state, route):
@@ -149,6 +154,7 @@ class DirectHost:
         mac, phone = channel_tokens(self.mac, channel) if channel else (self.mac, self.phone)
         device = Device(self.path(pub, channel), phone)
         if create:
+            self.devices.set_login(pub, None)
             device.save(secrets.token_bytes(32))
         key = device.load()
         if not key:
@@ -177,6 +183,7 @@ class DirectHost:
         try:
             if self.folder.is_symlink():
                 raise PermissionError("unsafe discovery folder")
+            self.devices.set_login(pub, None)
             self.path(pub, self.records[pub]).unlink(missing_ok=True)
             del self.records[pub]
             return True
@@ -186,6 +193,34 @@ class DirectHost:
             # Close the affected transport even if persistence failed.
             await self.retire(pub)
             self.report()
+
+    def login_mode(self):
+        args = self.host.args
+        return (bool(getattr(args, "lan", None)) and not self.host.tailnet
+                and getattr(args, "direct_user", None) is None and not getattr(args, "tools_only", False))
+
+    async def change_login(self, pub, digest):
+        if pub not in self.records:
+            return False
+        phone = self.phones.get(pub)
+        if digest is not None and (not self.login_mode() or not phone or not phone.allowed()):
+            return False
+        login = self.host.screen_login
+        if digest is None and login and login.pub == pub:
+            login.revoked = True
+        return self.devices.set_login(pub, digest)
+
+    def register_login(self, pub, signer):
+        if (signer and self.login_mode() and pub in self.phones and self.phones[pub].allowed()
+                and self.devices.offer_login_key(pub, signer) and self.login_changed):
+            self.login_changed()
+
+    def login_key(self, pub):
+        phone = self.phones.get(pub)
+        if (self.login_mode() and phone and phone.bound() and self.host.check_lock(force=True)
+                and mac_session.login_locked()):
+            return self.devices.login_key(pub)
+        return None
 
     def profile(self, pub):
         # Called only after a successful TLS resume. Never export the Mac token.
@@ -246,18 +281,23 @@ class _Phone:
         self.state = state, route
         self.direct.report()
 
-    def allowed(self):
+    def bound(self):
         return (self.direct.origin and self.direct.phones.get(self.owner) is self
-                and not self.host.done.is_set() and not self.host.check_lock(force=True)
+                and not self.host.done.is_set()
                 and self.direct.devices.known(self.owner) and self.device.authorized(self.key))
+
+    def allowed(self):
+        return self.bound() and not self.host.check_lock(force=True)
 
     def available(self):
         # Retained voice can outlive a failed transport. Reserve recovery for
         # its authenticated phone without deleting the other phones' grants.
+        login = self.host.screen_login
         return (self.direct.active in (None, self)
                 and self.host.codex_device in (None, self.owner)
                 and self.host.device in (None, self.owner)
-                and self.allowed())
+                and (self.allowed() or self.direct.login_key(self.owner) is not None
+                     or (login is not None and login.phone is self and login.awaiting_unlock())))
 
     async def session(self, peer, route, quality):
         if self.direct.active is not self or not self.available():

@@ -33,6 +33,7 @@ final class Pairing {
     }
     static void discard(String alias) {
         if(alias==null || !alias.startsWith("skydive.mobile."))return;
+        FingerprintLogin.forget(alias);
         try {keys().deleteEntry(alias);} catch (Exception ignored) {}
     }
     static void forget(Context c) {
@@ -88,7 +89,18 @@ final class Pairing {
     }
 
     static String b64(byte[] b){return Base64.encodeToString(b,Base64.NO_WRAP);}
-    synchronized String hello() throws Exception {
+    static String publicPoint(ECPublicKey key) {
+        var point=key.getW();
+        byte[] raw=new byte[65];raw[0]=4;
+        int end=33;
+        for(var value:new java.math.BigInteger[]{point.getAffineX(),point.getAffineY()}) {
+            byte[] n=value.toByteArray();int len=Math.min(32,n.length);
+            System.arraycopy(n,n.length-len,raw,end-len,len);end+=32;
+        }
+        return b64(raw);
+    }
+    String hello() throws Exception {return hello(false);}
+    synchronized String hello(boolean tls) throws Exception {
         if(enrolling) {
             KeyPairGenerator gen=KeyPairGenerator.getInstance("EC","AndroidKeyStore");
             gen.initialize(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_SIGN)
@@ -96,15 +108,13 @@ final class Pairing {
                 .setDigests(KeyProperties.DIGEST_SHA256).build());
             gen.generateKeyPair();
         }
-        var point=((ECPublicKey)keys().getCertificate(alias).getPublicKey()).getW();
-        byte[] raw=new byte[65];raw[0]=4;
-        int end=33;
-        for(var value:new java.math.BigInteger[]{point.getAffineX(),point.getAffineY()}) {
-            byte[] n=value.toByteArray();int len=Math.min(32,n.length);
-            System.arraycopy(n,n.length-len,raw,end-len,len);end+=32;
-        }
-        JSONObject msg=new JSONObject().put("type",enrolling?"enroll":"resume").put("publicKey",b64(raw));
+        String pub=publicPoint((ECPublicKey)keys().getCertificate(alias).getPublicKey());
+        JSONObject msg=new JSONObject().put("type",enrolling?"enroll":"resume").put("publicKey",pub);
         if(enrolling)msg.put("token",token);
+        else if(tls && !pin.isEmpty() && !headscale() && canResume()) {
+            String loginKey=FingerprintLogin.publicKey(this);
+            if(loginKey!=null)msg.put("loginKey",loginKey);
+        }
         token=null;
         return msg.toString();
     }

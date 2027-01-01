@@ -15,8 +15,9 @@ public final class LoginInstrument extends Instrumentation {
     private LoginCanvas canvas;
     private MainActivity app;
     private boolean playback,player,previews,pilot,loopback,asr,fixtures,mic;
-    private boolean voiceProject,desktopVoice,duplex,desktopText,recovery;
+    private boolean voiceProject,desktopVoice,duplex,desktopText,recovery,requireIme;
     @Override public void onCreate(Bundle b){super.onCreate(b);
+        requireIme=b!=null && "true".equals(b.getString("requireIme"));
         desktopVoice=b!=null && "true".equals(b.getString("desktopVoice"));
         recovery=b!=null && "true".equals(b.getString("recovery"));
         duplex=recovery || (b!=null && "true".equals(b.getString("duplex")));
@@ -41,6 +42,9 @@ public final class LoginInstrument extends Instrumentation {
         return result.poll(4,TimeUnit.SECONDS);
     }
     private void load(String version) throws Exception {
+        load(version,false);
+    }
+    private void load(String version,boolean direct) throws Exception {
         replies.clear();
         runOnMainSync(()->{
             canvas=new LoginCanvas(app,replies::add);
@@ -59,6 +63,7 @@ public final class LoginInstrument extends Instrumentation {
         check("true".equals(eval("window.isSecureContext && !!crypto.subtle")),"WebCrypto unavailable");
         String expected=Language.english()?"Sign In":"登录 Mac";
         check("true".equals(eval("document.getElementById('submit').textContent==='"+expected+"'")),"localized sign-in");
+        if(direct)send("direct-keys");
         send("open");
         check("next".equals(read()),"initial receive");
         send(version.getBytes(StandardCharsets.US_ASCII));
@@ -79,7 +84,92 @@ public final class LoginInstrument extends Instrumentation {
         throw new AssertionError("expected "+kind);
     }
 
-    private void syntheticDesktop() throws Exception {
+    private void expectSingleKey(int symbol) throws Exception {
+        // RFB KeyEvent down and up, whether coalesced or delivered separately.
+        byte[] expected=java.nio.ByteBuffer.allocate(16).putInt(0x04010000).putInt(symbol)
+            .putInt(0x04000000).putInt(symbol).array();
+        int offset=0;
+        while(offset<expected.length){
+            String frame=read();
+            check(frame.startsWith("data:"),"missing key frame");
+            byte[] bytes=Base64.decode(frame.substring(5),Base64.NO_WRAP);
+            check(bytes.length>0 && offset+bytes.length<=expected.length,"extra key data");
+            for(byte b:bytes)check(b==expected[offset++],"unexpected key event");
+        }
+        check(replies.poll(150,TimeUnit.MILLISECONDS)==null,"duplicate key or automatic return");
+    }
+    private void verifyDirectKeys() throws Exception {
+        check("true".equals(eval("document.getElementById('keybox').hidden")),"keys before lock status");
+        send("status:{\"locked\":true}");
+        for(int n=0;n<30 && !"true".equals(eval("!document.getElementById('keybox').hidden"));n++)Thread.sleep(30);
+        check("true".equals(eval("document.getElementById('keyboard').hidden && document.getElementById('resume').hidden && "+
+            "document.querySelector('#keys[type=password][autocomplete=off]').offsetWidth>0 && "+
+            "document.getElementById('keys').value===''")),"missing secure direct input");
+        check(replies.poll(150,TimeUnit.MILLISECONDS)==null,"unexpected automatic input");
+        // Tap the middle of the simulated framebuffer, never the native host.
+        String location=eval("(()=>{const r=document.querySelector('#display canvas').getBoundingClientRect();"+
+            "return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight];})()");
+        var coordinates=new org.json.JSONArray(location);
+        float x=(float)coordinates.getDouble(0), y=(float)coordinates.getDouble(1);
+        check(x>0 && x<1 && y>0 && y<1,"framebuffer outside viewer");
+        for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP}){
+            runOnMainSync(()->{
+                long now=android.os.SystemClock.uptimeMillis();
+                var event=android.view.MotionEvent.obtain(now,now,action,x*canvas.getWidth(),y*canvas.getHeight(),0);
+                try {canvas.dispatchTouchEvent(event);} finally {event.recycle();}
+            });
+            Thread.sleep(60);
+        }
+        String focused="document.activeElement===document.getElementById('keys')";
+        for(int n=0;n<30 && !"true".equals(eval(focused));n++)Thread.sleep(40);
+        check("true".equals(eval(focused)),"tap failed to focus the secure input");
+        if(requireIme && android.os.Build.VERSION.SDK_INT>=30){
+            awaitUi(()->canvas.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime()),
+                    "secure keyboard not visible");
+        }
+        boolean click=false;
+        for(String item;(item=replies.poll(220,TimeUnit.MILLISECONDS))!=null;){
+            check(item.startsWith("data:"),"unexpected tap event");
+            byte[] frame=Base64.decode(item.substring(5),Base64.NO_WRAP);
+            check(frame.length==6 && frame[0]==5,"tap must only move or click the pointer");
+            if(frame[1]==1)click=true;
+        }
+        check(click,"input took focus before Mac click");
+        // A late Wake Display refresh must not dismiss the keyboard.
+        send("show");
+        check(read().startsWith("data:"),"missing wake refresh");
+        check("true".equals(eval(focused)),"wake refresh dismissed keyboard");
+        if(requireIme){
+            // Exercise WebView's real IME connection as well as DOM events.
+            runOnMainSync(()->{
+                var info=new android.view.inputmethod.EditorInfo();
+                var connection=canvas.onCreateInputConnection(info);
+                check(connection!=null,"no keyboard input connection");
+                Runnable enter=()->connection.performEditorAction(
+                        info.imeOptions & android.view.inputmethod.EditorInfo.IME_MASK_ACTION);
+                var handler=connection.getHandler();
+                if(handler!=null)handler.post(enter);else enter.run();
+            });
+            expectSingleKey(0xff0d);
+        }
+        check("true".equals(eval("(()=>{const k=document.getElementById('keys');k.value='x';"+
+            "k.dispatchEvent(new Event('input',{bubbles:true}));return k.value==='';})()")),"key text retained");
+        expectSingleKey('x');
+        eval("document.getElementById('backspace').click()");
+        expectSingleKey(0xff08);
+        eval("document.getElementById('enter').click()");
+        expectSingleKey(0xff0d);
+        eval("document.getElementById('keys').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))");
+        expectSingleKey(0xff0d);
+        eval("document.getElementById('keys').value='x'");
+    }
+    private void verifyKeysClosed() throws Exception {
+        check("true".equals(eval("document.getElementById('keys').offsetWidth===0 && "+
+            "document.getElementById('keys').value===''")),"key field still open or not cleared");
+        eval("document.getElementById('enter').click();document.getElementById('backspace').click()");
+        check(replies.poll(150,TimeUnit.MILLISECONDS)==null,"accepted keys after handoff or close");
+    }
+    private void syntheticDesktop(boolean direct) throws Exception {
         // Memory-only test fixture. The peer discards all output, there is no
         // network connection, real account, or password validation.
         java.security.KeyPairGenerator g=java.security.KeyPairGenerator.getInstance("DH");
@@ -108,11 +198,15 @@ public final class LoginInstrument extends Instrumentation {
         init.putShort((short)16).putShort((short)16).putInt(0x20180001);
         init.putShort((short)255).putShort((short)255).putShort((short)255);
         init.put(new byte[]{16,8,0,0,0,0}).putInt(name.length).put(name);
-        send("status:{\"locked\":true,\"displays\":[[8,0,8,16],[0,0,8,16]]}");
+        send("status:{"+(direct?"":"\"locked\":true,")+"\"displays\":[[8,0,8,16],[0,0,8,16]]}");
         send(init.array());
         waitFor("authenticated");
         waitFor("next");
         check("true".equals(eval("!document.getElementById('desktop').hidden")),"desktop not visible");
+        if(direct)verifyDirectKeys();
+        else check("true".equals(eval("document.getElementById('keybox').hidden && "+
+            "document.getElementById('keyboard').offsetWidth>0 && document.getElementById('resume').offsetWidth>0")),
+            "legacy keyboard and HD controls");
         check("8".equals(eval("document.querySelector('#display canvas').width")),"selected monitor width");
         eval("document.getElementById('screen').click();document.getElementById('screen').click()");
         check("16".equals(eval("document.querySelector('#display canvas').width")),"full desktop");
@@ -125,8 +219,14 @@ public final class LoginInstrument extends Instrumentation {
         check(replies.poll(1450,TimeUnit.MILLISECONDS)==null,"HD check before unlock");
         send("status:{\"locked\":false}");
         waitFor("resume");
+        if(direct){
+            verifyKeysClosed();
+            send("show");
+            verifyKeysClosed();
+        }
         send("status:{\"locked\":false}");
         check(replies.poll(200,TimeUnit.MILLISECONDS)==null,"duplicate automatic handoff");
+        if(direct)return;
         send("show");
         check(read().startsWith("data:"),"no repaint after failed handoff");
         eval("document.getElementById('resume').click()");
@@ -144,16 +244,22 @@ public final class LoginInstrument extends Instrumentation {
         send(new byte[]{3,1,2,30});
         check("data:Hg==".equals(read()),"Apple authentication not selected after legacy offers");
         dispose();
-        load("RFB 003.889\n");
+        verifyLogin(false);
+        verifyLogin(true);
+    }
+    private void verifyLogin(boolean direct) throws Exception {
+        load("RFB 003.889\n",direct);
         send(new byte[]{4,30,33,36,35});
         check("data:Hg==".equals(read()),"Apple authentication not selected");
         check("next".equals(read()),"client stopped");
         check("true".equals(eval("!document.getElementById('login').hidden && document.getElementById('pass').type==='password'")),
             "missing local account prompt");
         check(replies.poll(250,TimeUnit.MILLISECONDS)==null,"sent without confirmation");
-        syntheticDesktop();
+        if(direct)check("true".equals(eval("document.getElementById('keybox').hidden")),"keys before authentication");
+        syntheticDesktop(direct);
         send("close");
         check("closed".equals(read()),"explicit close");
+        if(direct)verifyKeysClosed();
         dispose();
     }
     private void awaitUi(java.util.function.BooleanSupplier done,String message) throws Exception {
@@ -785,7 +891,8 @@ public final class LoginInstrument extends Instrumentation {
                     verify();
                 }
             } finally {runOnMainSync(()->Language.select(app,initial));}
-            result.putString("login","PASS both languages, offline page, ARD-only, explicit consent, simulated desktop, display handoff, teardown");
+            result.putString("login","PASS both languages, ARD-only, simulated desktop, direct input, return, handoff, teardown"+
+                (requireIme && android.os.Build.VERSION.SDK_INT>=30 ? ", visible keyboard" : ""));
             finish(Activity.RESULT_OK,result);
         }catch(Throwable t){
             if(t instanceof java.util.concurrent.ExecutionException && t.getCause()!=null)t=t.getCause();

@@ -92,5 +92,51 @@ import Foundation
         let denied=DirectGrants(["devices":[first],"remaining":8,"failed":true])!
         precondition(denied.failed && denied.devices == [first])
         precondition(!both.failed)
+
+        let firstKey=String(repeating:"a",count:64)
+        precondition(both.loginGranted.isEmpty)
+        precondition(both.loginChange(for:first,paired:phones,enabled:true,locked:false) == nil)
+        let available=DirectGrants(["devices":phones,"remaining":7,
+                                    "loginKeys":[first:firstKey],"loginGranted":[String]()])!
+        let request=available.loginChange(for:first,paired:phones,enabled:true,locked:false)!
+        precondition(request.id == first && request.grant)
+        precondition(available.loginChange(for:second,paired:phones,enabled:true,locked:false) == nil)
+        print("PASS lock screen sign-in starts off and requires this phone's own sign-in key")
+        func grantCommand(_ current:DirectGrants,authenticated:Bool=true,paired:[String]?=nil,
+                          enabled:Bool=true,locked:Bool=false) -> String? {
+            current.loginCommand(request,authenticated:authenticated,paired:paired ?? phones,
+                                 enabled:enabled,locked:locked)
+        }
+        precondition(grantCommand(available,authenticated:false) == nil)
+        precondition(grantCommand(available) == "login-grant "+first+" "+firstKey)
+        precondition(available.loginGranted.isEmpty)
+        precondition(grantCommand(available,paired:[second]) == nil)
+        precondition(grantCommand(available,paired:[first,first]) == nil)
+        precondition(grantCommand(available,enabled:false) == nil)
+        precondition(grantCommand(available,locked:true) == nil)
+        let changed=DirectGrants(["devices":phones,"remaining":7,
+                                  "loginKeys":[first:String(repeating:"b",count:64)],"loginGranted":[String]()])!
+        precondition(grantCommand(changed) == nil)
+        let removed=DirectGrants(["devices":[second],"remaining":8,
+                                  "loginKeys":[first:firstKey],"loginGranted":[String]()])!
+        precondition(grantCommand(removed) == nil)
+        print("PASS lock screen approval is bound to current pairing, direct grant and verified key")
+        let confirmed=DirectGrants(["devices":phones,"remaining":7,
+                                    "loginKeys":[first:firstKey],"loginGranted":[first]])!
+        precondition(grantCommand(confirmed) == nil)
+        let revoke=confirmed.loginChange(for:first,paired:phones,enabled:false,locked:false)!
+        precondition(!revoke.grant)
+        precondition(confirmed.loginCommand(revoke,authenticated:false,paired:phones,enabled:false,locked:false)
+                     == "login-revoke "+first)
+        precondition(confirmed.devices == Set(phones))
+        precondition(available.loginCommand(revoke,authenticated:true,paired:phones,enabled:true,locked:false) == nil)
+        print("PASS independent sign-in revocation without an active public connection")
+        for badKey in ["",firstKey+"\nstop",String(repeating:"g",count:64),String(firstKey.dropLast())] {
+            let corrupt=DirectGrants(["devices":phones,"remaining":7,
+                                      "loginKeys":[first:badKey],"loginGranted":[String]()])!
+            precondition(corrupt.loginChange(for:first,paired:phones,enabled:true,locked:false) == nil)
+            precondition(corrupt.devices == Set(phones))
+        }
+        print("PASS malformed sign-in keys cannot issue commands or disrupt existing direct access")
     }
 }

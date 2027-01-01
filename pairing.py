@@ -22,6 +22,8 @@ class Devices:
             folder.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.db=sqlite3.connect(folder/"devices.sqlite3" if folder else ":memory:",timeout=1)
         self.db.execute("CREATE TABLE IF NOT EXISTS devices (pub BLOB PRIMARY KEY)")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS screen_login (
+            pub BLOB PRIMARY KEY, signer BLOB NOT NULL, approved INTEGER NOT NULL DEFAULT 0)""")
         self.db.commit()
 
     def known(self,pub):
@@ -41,16 +43,45 @@ class Devices:
     def list_ids(self):
         return [self.fingerprint(row[0]) for row in self.db.execute("SELECT pub FROM devices ORDER BY rowid")]
 
+    def offer_login_key(self, pub, signer):
+        if not self.known(pub) or signer == pub or len(signer) != 65 or signer[0] != 4:
+            return False
+        try:
+            ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), signer)
+        except ValueError:
+            return False
+        with self.db:
+            changed = self.db.execute("""INSERT INTO screen_login(pub,signer) VALUES (?,?)
+                ON CONFLICT(pub) DO UPDATE SET signer=excluded.signer,approved=0
+                WHERE signer != excluded.signer""", (pub, signer))
+            return changed.rowcount == 1
+
+    def login_key(self, pub, *, approved=True):
+        row = self.db.execute("""SELECT signer, approved FROM screen_login
+            JOIN devices USING(pub) WHERE pub=?""", (pub,)).fetchone()
+        return row[0] if row and (row[1] or not approved) else None
+
+    def set_login(self, pub, digest):
+        signer = self.login_key(pub, approved=False)
+        if not signer or (digest is not None and hashlib.sha256(signer).hexdigest() != digest):
+            return False
+        with self.db:
+            self.db.execute("UPDATE screen_login SET approved=? WHERE pub=? AND signer=?",
+                            (int(digest is not None), pub, signer))
+        return True
+
     def revoke(self, fingerprint):
         with self.db:
             for (pub,) in self.db.execute("SELECT pub FROM devices").fetchall():
                 if hmac.compare_digest(self.fingerprint(pub), fingerprint):
+                    self.db.execute("DELETE FROM screen_login WHERE pub=?", (pub,))
                     self.db.execute("DELETE FROM devices WHERE pub=?", (pub,))
                     return True
         return False
 
     def revoke_all(self):
         with self.db:
+            self.db.execute("DELETE FROM screen_login")
             self.db.execute("DELETE FROM devices")
 
 
@@ -90,6 +121,10 @@ class Auth:
             signature=base64.b64decode(reply["signature"],validate=True)
             key.verify(signature,("DiveRelay/v1|"+nonce).encode(),ec.ECDSA(hashes.SHA256()))
             if self.allowed(hello,pub):
+                if resume_only is None and hello["type"] == "resume" and "loginKey" in hello:
+                    candidate = hello["loginKey"]
+                    if isinstance(candidate, str) and len(candidate) == 88:
+                        ws.login_key = base64.b64decode(candidate, validate=True)
                 # Voice continuity is scoped to this verified socket, never the pairing record.
                 if "voiceResume" in hello:
                     ref = hello["voiceResume"]

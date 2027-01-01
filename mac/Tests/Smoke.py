@@ -9,13 +9,18 @@ from cryptography.hazmat.primitives.asymmetric import ec
 import os
 from pathlib import Path
 import sys
+import tempfile
 from urllib.parse import urlsplit
 
-async def check():
+async def check(home):
     binary = Path(sys.argv[1])/"Contents/Helpers/RelayHost.app/Contents/MacOS/RelayHost"
-    state = binary.parents[7]/"smoke-state"
+    state = home / "smoke-state"
+    # A build must never read or prune real grants, even with an older host.
+    sentinel = home / "Library/Application Support/MacPilot/Direct" / ("0"*64+".device")
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_bytes(b"test only")
     p = await asyncio.create_subprocess_exec(str(binary),"--usb","--port","18779",
-        "--state-dir",str(state),"--audio","meter",env={"HOME":str(Path.home()),
+        "--state-dir",str(state),"--audio","meter",env={"HOME":str(home),
         "PATH":"/usr/bin:/bin:/usr/sbin:/sbin"},cwd="/",
         stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
     async def event(kind):
@@ -30,6 +35,7 @@ async def check():
                 return msg
     try:
         initial=await event("ready")
+        assert sentinel.is_file(), "custom state directory modified another profile"
         assert (await event("status"))["devices"]==[]
         p.stdin.write(b"pair\n")
         if initial["locked"]:
@@ -78,4 +84,5 @@ async def check():
             p.terminate()
             await p.wait()
 
-asyncio.run(check())
+with tempfile.TemporaryDirectory() as home:
+    asyncio.run(check(Path(home)))

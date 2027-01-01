@@ -2,7 +2,7 @@
 
 **English** · [简体中文](GETTING_STARTED.md) · [Home](README.md) · [Mac host guide](mac/README.md) · [Release notes](RELEASE_NOTES.en.md)
 
-Finish steps 1–3 to see your Mac on Android. Continue through steps 4–5 to talk to Skydive. For access over cellular, choose [Tailscale](#away-from-home) before you pair.
+Finish steps 1–3 to see your Mac on Android. Continue through steps 4–5 to talk to Skydive. For cellular access, see [Away from home](#away-from-home).
 
 **Language.** The apps follow the system language by default. On the Mac, select the globe at the top of the panel. On Android, select Language at the bottom of the home screen. Choose English, Simplified Chinese or System Default on each device.
 
@@ -34,7 +34,9 @@ Close the window whenever you like. The double chevron in the Mac menu bar reope
 
 ### Away from home
 
-[Install Tailscale](https://tailscale.com/download) on both devices. Sign in with the same account on the same private network, approve the VPN configuration and confirm both devices show **Connected**. This lets the phone reach the Mac over cellular or a different Wi-Fi network. Open **Connection guide** on your Mac to choose a route.
+**MacPilot direct internet access on Android.** To sign in over 5G while the Mac is locked, first install MacPilot 0.7.3 or later on both devices. Pair using **Same Network**, [approve the phone for direct access](DIRECT.md) and reconnect to the desktop once on the same Wi-Fi. Then [approve sign-in separately](mac/README.md#sign-in-to-a-locked-mac).
+
+**Tailscale private network.** [Install Tailscale](https://tailscale.com/download) on both devices. Sign in with the same account on the same private network, approve the VPN configuration and confirm both devices show **Connected**. This lets the phone reach the Mac over cellular or a different Wi-Fi network. Open **Connection guide** on your Mac to choose a route.
 
 **Direct IP** works with Tailscale or Headscale without MagicDNS or Serve. Use the same personal account on both devices. Leave the address blank for automatic detection or enter the Mac’s Tailscale IPv4 from its menu bar. Choose **Start Host → Add Phone** and scan the new code to pin the certificate. The phone must be able to reach the Mac on TCP 8443 within the private network. Unlock the Mac locally before connecting.
 
@@ -120,14 +122,14 @@ Rotate your phone or use the rotation button. In landscape, the toolbars tuck aw
 - **Virtual mouse.** Grant Accessibility on the Mac and enable **Allow mouse control from paired phones**. Tap **Control** and slide one finger to move the pointer. Tap anywhere to click at the pointer, or hold and slide to drag. Lift to release. Use two fingers to pan or zoom. Tap **Exit Control** to return to viewing.
 - **Return to viewing.** Tap **Exit Control**. Each new connection starts in viewing mode.
 
-**Screenshots and recording.** At the bottom of Android Home, select **Screen capture**. Enable the paired home screen, desktop or Mac sign-in window separately. Select **Save**. Enabled pages can also appear during screen sharing.
+**Screenshots and recording.** At the bottom of Android Home, select **Screen capture**. Enable the paired home screen, desktop or Mac sign-in window separately. Select **Save**. Enabled pages can also appear during screen sharing. Direct internet sign-in always blocks screen capture in the login window.
 
 ## Before you leave home
 
 1. Keep the Mac awake and the host running. Turn off Wi-Fi on Android and test **Connect Mac** over cellular.
-2. To sign in after the Mac locks, open **Remote Login**, the third tab on the Mac. Select **Open Sharing Settings** on the left. In **General → Sharing**, turn on [Screen Sharing](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac). Choose **Only these users** and add your Mac account. Limit access to trusted networks.
-3. When the Mac is locked, tap **Connect Mac**, then **Sign In to Mac** on Android. Verify the hostname, sign in with the Mac account that runs Skydive and choose the current desktop. If a lock screen appears, finish signing in there. HD resumes automatically after unlock. You can also tap **Resume HD**.
-4. If the Mac asks for another sign-in method, use [another viewer](mac/README.md#use-another-viewer) and return to **Check & Reconnect**.
+2. To sign in after the Mac locks, open **Remote Login → Open Sharing Settings** on the Mac. In **General → Sharing**, turn on [Screen Sharing](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac). Choose **Only these users** and add your Mac account. Limit access to trusted networks.
+3. When the Mac is locked, tap **Connect Mac**, then **Sign In to Mac** on Android. Verify the Mac. For direct internet access, complete biometric verification on the phone. Enter your Mac account and password and choose the current desktop. If a lock screen appears, finish signing in there. HD resumes automatically after unlock.
+4. In Tailscale hostname mode, if the Mac asks for another sign-in method, use [another viewer](mac/README.md#use-another-viewer) and return to **Check & Reconnect**.
 
 <p align="center"><img src="assets/en/remote.png" width="410" alt="Remote Login tab on the Mac with Open Sharing Settings and Check Again"></p>
 
@@ -156,7 +158,7 @@ Switching to another app stops the stream. Returning from a live session prompts
 | Mac busy | Tap **Disconnect** on the other phone, then connect again. |
 | No picture or repeated drops | Check the Mac is awake, the host is running and the display is connected. End listening, stop the host and choose **Settings → Video width → 1280** before restarting the host. |
 | Tailscale connected, HTTPS name missing | Choose [Direct IP](#away-from-home) or enable MagicDNS and HTTPS Certificates in the active network. |
-| Works at home only | Connect Tailscale on both devices. If you paired on the local network, switch the host to **Tailscale** and scan a fresh code. |
+| Works at home only | For direct access, check the signaling URL and phone grant, then reconnect once on local Wi-Fi. For Tailscale, check both devices are connected. |
 | Expired code or changed address | Select **Add Phone** on the Mac. On Android, open **Manage Pairing** and scan the new code. |
 | The meter stays at zero | Open the microphone step in the Android **Setup Guide**. Open app settings, select **Permissions → Microphone → Allow only while using the app**, then try again. |
 | Skydive Mobile Mic is missing | Confirm you installed the microphone component. Click **Check Again** in step 4 of Mac setup. If needed, stop the host and select **Refresh Audio Service**. Sound will pause briefly. |
@@ -196,7 +198,7 @@ Tailscale uses a VPN configuration to connect your devices across networks. Inst
 <details>
 <summary>Tailscale hostname · Enable HTTPS</summary>
 
-Choose Tailscale hostname mode for in-app sign-in to a locked Mac. Open your current network’s DNS console. Enable MagicDNS, then choose HTTPS Certificates → Enable HTTPS. Certificate logs publish device DNS names. Rename sensitive devices first. Start the host. If the name is missing, check the selected network and Serve access or use Direct IP.
+For sign-in over Tailscale, choose hostname mode. Open your current network’s DNS console. Enable MagicDNS, then choose HTTPS Certificates → Enable HTTPS. Certificate logs publish device DNS names. Rename sensitive devices first. Start the host. If the name is missing, check the selected network and Serve access or use Direct IP.
 
 </details>
 
@@ -280,14 +282,14 @@ Keep the Mac awake, the host running and the display connected. Check Wi-Fi or t
 <details>
 <summary>Screen Sharing · Only for locked sign-in</summary>
 
-Screen Sharing lets you sign in remotely using your Mac account. Pair in Tailscale hostname mode. Open System Settings → General → Sharing → Screen Sharing, choose Only these users and add your own Mac account. Keep the Mac awake and restrict access to trusted networks. Test over cellular with Wi-Fi off. For Direct IP or Same Network, unlock on the Mac first.
+Screen Sharing supports [authorized Android direct access](mac/README.md#sign-in-to-a-locked-mac) and Tailscale hostname mode. Open System Settings → General → Sharing → Screen Sharing, choose Only these users and add your own Mac account. Keep the Mac awake and restrict access to trusted networks. Test over cellular with Wi-Fi off. With Direct IP or without a sign-in grant in Same Network mode, unlock on the Mac first.
 
 </details>
 
 <details>
 <summary>Mac locks again or asks for another sign-in method</summary>
 
-Check your Mac account’s Screen Sharing access, choose the current desktop and keep the app in the foreground. For viewer loading errors, update Android System WebView or iOS. If the Mac requires another sign-in method, use a trusted external viewer, then select Check & Reconnect. Disconnecting or leaving the app may lock the Mac again.
+Check your Mac account’s Screen Sharing access, choose the current desktop and keep the app in the foreground. For viewer loading errors, update Android System WebView or iOS. If you need another sign-in method over Tailscale, use a trusted external viewer, then select Check & Reconnect. Disconnecting or leaving the app may lock the Mac again.
 
 </details>
 

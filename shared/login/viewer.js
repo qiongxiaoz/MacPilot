@@ -35,6 +35,7 @@ function setLanguage(value) {
 const ios=window.webkit?.messageHandlers?.skydive;
 let port=null, session=null, closed=false, authenticated=false, hidden=false, submitted=false;
 let pendingLogin=false, handoffTimer=null, locked=null;
+let directKeys=false;
 let hostDisplays=null, physicalDisplays=null;
 const choice=new DisplayChoice();
 
@@ -51,6 +52,8 @@ function finish(op) {
     if (closed) return;
     closed=true;
     clearTimeout(handoffTimer);
+    el('keys').blur();
+    el('keybox').hidden=true;
     erase();
     channel.readyState=3;
     try { session?.disconnect(); } catch {}
@@ -60,7 +63,24 @@ function finish(op) {
     send(op);
 }
 function keycode(n) {
-    if (authenticated && !hidden && !closed) session.sendKey(n);
+    if (authenticated && !hidden && !closed && (!directKeys || locked===true)) session.sendKey(n);
+}
+
+// Only the Android direct session opts in, before connecting. Never move the
+// account credentials to the keyboard. Each edit is an ordinary RFB key event.
+function enableDirectKeys() {
+    directKeys=true;
+    el('keyboard').hidden=el('resume').hidden=true;
+    el('desktop').classList.add('direct');
+    el('keys').placeholder=english?'Type on Mac':'在 Mac 上输入';
+    el('keys').enterKeyHint='enter';
+    el('keys').setAttribute('aria-label',english?'Type in the selected Mac field':'向选中的 Mac 输入框键入');
+    for(const id of ['backspace','enter']){
+        el(id).onmousedown=e=>e.preventDefault();
+    }
+}
+function updateKeyboard() {
+    if(directKeys)el('keybox').hidden=!(authenticated && !hidden && !closed && locked===true);
 }
 const channel={
     binaryType:'arraybuffer', protocol:'',readyState:1,
@@ -79,6 +99,17 @@ const channel={
 // to classic VNC, guest access, or anonymous RFB, even on older protocol versions.
 const ARD=30;
 class MacSession extends RFB {
+    _handleTapEvent(event,button) {
+        // Send the tap at its original coordinates before the IME resizes the
+        // display. A scroll, drag or multi-finger tap must not open the IME.
+        super._handleTapEvent(event,button);
+        if(directKeys && authenticated && !closed && !hidden && locked===true &&
+                event.detail.type==='onetap' && button===1){
+            const keys=el('keys');
+            keys.focus({preventScroll:true});
+            if(document.activeElement===keys)send('keysFocus');
+        }
+    }
     _handleExtendedDesktopSize() {
         const sock=this._sock;
         if(!sock.rQwait('displays',4)) {
@@ -191,6 +222,7 @@ function open() {
         authenticated=true;
         el('waiting').hidden=el('login').hidden=true;
         el('desktop').hidden=false;
+        updateKeyboard();
         send("authenticated");
         session.fitMonitor();
         // On older hosts, retain the initial one-shot check. Current hosts
@@ -209,11 +241,13 @@ function view(visible) {
     el('keybox').hidden=true;
     el("keys").blur();
     erase();
+    updateKeyboard();
     if(visible)session.refreshMonitor();
 }
 function receive(value) {
     if(closed || typeof value!=='string')return;
     if(value==="language:en" || value==="language:zh")setLanguage(value.slice(9));
+    else if(value==="direct-keys" && !ios && !session)enableDirectKeys();
     else if(value==="open")open();
     else if(value==="close")finish("closed");
     else if(value==="check")checkDesktop();
@@ -228,8 +262,14 @@ function receive(value) {
             clearTimeout(handoffTimer);
             const unlocked=locked!==false && !status.locked;
             locked=status.locked;
+            updateKeyboard();
             if(unlocked)checkDesktop();
         }
+    }
+    else if(value==="show" && directKeys){
+        // Wake Display requests a repaint only. A delayed repaint must not
+        // steal IME focus or reopen input after the Mac has unlocked.
+        if(authenticated && !hidden && locked===true)session.refreshMonitor();
     }
     else if(value==="show"||value==="hide"){
         if(value==="show" && locked!==null)locked=true;
@@ -297,10 +337,17 @@ el('keyboard').onclick=()=>{
 };
 el('keys').onbeforeinput=e=>{
     if(e.inputType==="deleteContentBackward") {e.preventDefault();keycode(0xff08);}
+    if(directKeys && !e.isComposing && (e.inputType==="insertLineBreak" || e.inputType==="insertParagraph")){
+        e.preventDefault();keycode(0xff0d);
+    }
 };
 el('keys').onkeydown=e=>{
-    if(e.key==='Enter'){e.preventDefault();keycode(0xff0d);}
+    if(e.key==='Enter' && !e.isComposing){
+        e.preventDefault();
+        if(!directKeys || !e.repeat)keycode(0xff0d);
+    }
 };
+el('keys').onblur=()=>{el('keys').value='';};
 el('keys').oninput=e=>{
     if(e.isComposing)return;
     const text=el('keys').value;

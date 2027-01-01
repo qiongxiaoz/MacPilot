@@ -9,7 +9,7 @@ from aiohttp import WSMessage, WSMsgType
 
 HEADER = struct.Struct("!cII")
 FRAME = 12288
-PATHS = {"/stream", "/control", "/codex-voice", "/codex-project", "/codex-history", "/files"}
+PATHS = {"/stream", "/control", "/codex-voice", "/codex-project", "/codex-history", "/files", "/screen-login"}
 
 
 def encode(kind, stream, data):

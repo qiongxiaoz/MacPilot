@@ -54,7 +54,7 @@ https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/install/zh.md
 ## 首次连接
 
 1. **打开 Mac 主机。** 在「应用程序」中打开 Skydive Mobile，按引导允许屏幕录制。若 macOS 提示退出并重新打开，按提示重开应用。点击菜单栏双箭头可随时打开主机面板。
-2. **选择共享屏幕。** 两端接入同一 Wi-Fi，在 Mac 选择「同一网络」和运行 Skydive 的显示器，将手机声音设为「仅测音」，点击「启动主机 → 添加手机」。如需通过移动网络访问，请在配对前[配置 Tailscale](GETTING_STARTED.md#在外面使用)。
+2. **选择共享屏幕。** 两端接入同一 Wi-Fi，在 Mac 选择「同一网络」和运行 Skydive 的显示器，将手机声音设为「仅测音」，点击「启动主机 → 添加手机」。使用 MacPilot 时，外出可选[公网直连或 Tailscale](GETTING_STARTED.md#在外面使用)。
 3. **扫描 Mac 上的配对码。** 在 Android 上点击「扫描配对码」，核对 Mac 地址后点击「连接」。每个配对码限用一次，5 分钟内有效。下次点击「连接 Mac」即可访问。
 
 <p align="center">
@@ -94,15 +94,15 @@ https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/install/zh.md
 
 在 Skydive 面板确认监听已结束后，再恢复原麦克风。[查看语音设置图解](GETTING_STARTED.md#让-skydive-听见你)
 
-**截屏与录屏。** 在 Android 首页底部打开「截屏与录屏」，分别勾选已配对首页、远程桌面和 Mac 登录窗口，点击「保存」。允许截屏的页面在投屏或共享屏幕时也可能显示。
+**截屏与录屏。** 在 Android 首页底部打开「截屏与录屏」，分别勾选已配对首页、远程桌面和 Mac 登录窗口，点击「保存」。允许截屏的页面在投屏或共享屏幕时也可能显示。公网直连的锁屏登录窗口始终禁止截屏与录屏。
 
 **错误排查。** 选择错误提示中的「查看图文教程」，可直接打开对应的处理步骤和界面截图。关闭教程即可返回应用。Android 网络中断后会自动重连，可点「取消自动重连」退出。
 
 ## 远程访问
 
-**外出连接。** 使用 Tailscale 或 Headscale 时，可选择 [IP 直连](GETTING_STARTED.md#在外面使用)，无需开启 MagicDNS。如需远程登录锁定的 Mac，选择 Tailscale 域名模式并开启 HTTPS。
+**外出连接。** 在 MacPilot 使用「同一网络」配对后，可为安卓手机[授权公网直连](DIRECT.md)。使用 Tailscale 或 Headscale 时，可选择 [IP 直连](GETTING_STARTED.md#在外面使用)，无需开启 MagicDNS。
 
-**锁屏登录。** 在受信任的网络内为本人账户[配置系统屏幕共享](mac/README.zh-CN.md#锁屏后远程登录)，在手机上选择「在 App 内登录 Mac」。解锁后自动恢复高清画面。观看期间请保持连接，断开或切到后台可能使 Mac 重新锁屏。撤销配对会结束串流和内置登录会话，外部查看器需单独断开。
+**锁屏登录。** 可选择[公网直连锁屏登录](DIRECT.md#公网直连锁屏登录)或 Tailscale 域名模式。公网直连锁屏登录要求两端均为 MacPilot 0.7.3 或更高版本，需单独授权并在手机上验证指纹。在受信任的网络内为本人账户[配置系统屏幕共享](mac/README.zh-CN.md#锁屏后远程登录)，在手机上选择「在 App 内登录 Mac」。解锁后自动恢复高清画面。观看期间请保持连接，断开或切到后台可能使 Mac 重新锁屏。撤销配对会结束串流和内置登录会话，外部查看器需单独断开。
 
 ## 从源码构建
 

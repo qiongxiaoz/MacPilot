@@ -17,6 +17,7 @@ from aiohttp import web
 from pairing import Devices, Auth, HOME
 from private_network import NetworkIssue, direct_address, same_user, serve_domain, tailnet_ip
 import mac_session
+import screen_login
 import fileshare
 import codex_voice
 import qrcode
@@ -49,6 +50,7 @@ class Session:
         self.last_pointer_beacon = 0
         self.lock_check = None
         self.lock_notice = None
+        self.login_notice = False
         self.tailnet_ip = None
         self.last_action = 0.
         self.last_action_beacon = 0
@@ -381,7 +383,7 @@ class SocketSession(Session):
                 t.cancel()
             await asyncio.gather(*tasks,return_exceptions=True)
             if self.lock_notice is not None:
-                await close_locked(self.ws, self.lock_notice, self.tailnet_ip)
+                await close_locked(self.ws, self.lock_notice, self.tailnet_ip, self.login_notice)
             elif self.timed_out:
                 await self.ws.close(code=4002, message=b"Viewer heartbeat timeout")
             elif interrupted:
@@ -390,7 +392,7 @@ class SocketSession(Session):
                 await self.ws.close()
 
 
-async def close_locked(ws, tailnet, tailnet_ip=None):
+async def close_locked(ws, tailnet, tailnet_ip=None, login=False):
     if ws.closed:
         return
     sharing = await asyncio.to_thread(mac_session.sharing_enabled)
@@ -398,6 +400,8 @@ async def close_locked(ws, tailnet, tailnet_ip=None):
         status = {"type":"locked","sharing":sharing,"tailnet":bool(tailnet)}
         if tailnet and sharing and tailnet_ip:
             status["tailnetIPv4"] = tailnet_ip
+        if login and sharing and not tailnet:
+            status["directLogin"] = True
         await asyncio.wait_for(ws.send_json(status),1)
     except (ConnectionError, TimeoutError):
         pass
@@ -423,11 +427,13 @@ class Host:
         self.lock_probe = lock_probe
         self.lock_signal = False
         self.locked = True
+        self.lock_epoch = 0
         self.last_probe = 0.
         self.tailnet = bool(getattr(options, "tailnet", False))
         self.tailnet_ip = getattr(options,"tailnet_ip",None)
         self.auth = Auth(Devices(getattr(options,"state_dir",HOME)))
         self.direct=None
+        self.screen_login = None
         self.session=self.device=None
         self.problem = None
         self.codex_enabled = False
@@ -452,11 +458,16 @@ class Host:
         if not force and now-self.last_probe < .05:
             return self.locked
         self.last_probe = now
-        self.locked = self.lock_signal or self.lock_probe()
+        locked = self.lock_signal or self.lock_probe()
+        if locked != self.locked:
+            self.lock_epoch += 1
+        self.locked = locked
         if self.locked:
             self.auth.token = ""
             if self.session and not self.session.finished.is_set():
                 self.session.lock_notice = self.tailnet
+                if self.direct and self.device and self.session.video:
+                    self.session.login_notice = self.direct.devices.login_key(self.device) is not None
                 self.session.end()
         return self.locked
 
@@ -544,14 +555,29 @@ class Host:
 
     async def serve_socket(self, ws, path, *, direct_pub=None, trusted=False):
         self.check_lock(force=True)
+        if path == "/screen-login" and direct_pub is None:
+            await ws.close(code=1008)
+            return ws
         proof=await self.auth.verify(ws, resume_only=direct_pub)
         if proof is None:
             await ws.close(code=1008)
             return ws
         pub,method=proof
-        if direct_pub is not None and (self.done.is_set() or self.check_lock(force=True)
+        if direct_pub is not None and (self.done.is_set()
                 or not self.auth.devices.known(direct_pub) or pub != direct_pub or method != "resume"):
             await ws.close(code=1008)
+            return ws
+        if path == "/screen-login":
+            return await screen_login.serve(self, ws, pub)
+        if self.screen_login and self.screen_login.pub != pub:
+            await ws.close(code=1013)
+            return ws
+        if self.check_lock(force=True) and direct_pub is not None:
+            if path != "/stream" or not self.direct or not self.direct.login_key(pub):
+                await ws.close(code=1008)
+                return ws
+            await ws.send_json(dict(type="ready"))
+            await close_locked(ws, False, login=True)
             return ws
         if path in ("/codex-voice", "/codex-project", "/codex-history"):
             if ((self.device is not None and self.device != pub)
@@ -576,7 +602,8 @@ class Host:
                 await ws.close(code=1008)
                 return ws
             await ws.send_json(dict(type="ready"))
-            await close_locked(ws, self.tailnet, self.tailnet_ip)
+            login = bool(trusted and path == "/stream" and self.direct and self.direct.login_key(pub))
+            await close_locked(ws, self.tailnet, self.tailnet_ip, login)
             return ws
         tools = path == "/control"
         if not tools and getattr(self.args, "tools_only", False):
@@ -615,6 +642,8 @@ class Host:
             ready = dict(type="ready")
             if trusted and self.direct and method == "resume" and direct_pub is None:
                 profile = self.direct.profile(pub)
+                if profile and not tools:
+                    self.direct.register_login(pub, getattr(ws, "login_key", None))
                 if profile is not None:
                     ready["p2pProfile"] = profile
             await ws.send_json(ready)

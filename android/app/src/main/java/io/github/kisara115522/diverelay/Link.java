@@ -25,7 +25,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         void toolsReady();
         void status(String mode,int fps,int level,boolean active);
         void finish(String msg,boolean rejected);
-        void locked(Boolean sharing,Boolean tailnet,String verified,String peer);
+        void locked(Boolean sharing,Boolean tailnet,String verified,String peer,boolean direct);
         void rect(double x,double y,double zoom);
         void audioError(int press);
         default void paused(boolean paused) {}
@@ -204,7 +204,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
             last=now();
             opened=true;
         }
-        try {if (!closed) ws.send(pairing.hello());}
+        try {if (!closed) ws.send(pairing.hello(tls));}
         catch (Exception e) {fail(tr("设备密钥不可用，请重新扫码"),true);}
     }
     @Override public void onMessage(WebSocket ws,ByteString packet) {
@@ -247,7 +247,8 @@ final class Link extends WebSocketListener implements Decoder.Listener {
             switch(type) {
                 case "locked":
                     locked(j.opt("sharing") instanceof Boolean ? j.getBoolean("sharing") : null,
-                           j.opt("tailnet") instanceof Boolean ? j.getBoolean("tailnet") : null, j.optString("tailnetIPv4",""));
+                           j.opt("tailnet") instanceof Boolean ? j.getBoolean("tailnet") : null,
+                           j.optString("tailnetIPv4",""),Boolean.TRUE.equals(j.opt("directLogin")));
                     break;
                 case "tick":
                     synchronized(this) {
@@ -343,7 +344,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     }
     @Override public synchronized void onClosing(WebSocket ws,int code,String reason) {
         if(closed)return;
-        if(code==4001 && ready) {locked(null,null,null);return;}
+        if(code==4001 && ready) {locked(null,null,null,false);return;}
         recover=ResumeRoute.recoverClose(code,ready);
         ws.close(code,null);
         fail(code==4003?tr("主机处于仅工具模式，请在首页选择工具。"):code==1008?tr("设备未获授权，请重新扫码"):code==1013?tr("Mac 正忙"):
@@ -352,7 +353,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     @Override public synchronized void onClosed(WebSocket ws,int code,String reason) {
         if(closed)return;
         recover=ResumeRoute.recoverClose(code,ready);
-        if(code==4001 && ready) locked(null,null,null);
+        if(code==4001 && ready) locked(null,null,null,false);
         else fail(tr("连接已结束"),code==1008);
     }
     @Override public void size(int w,int h) {ui.size(w,h);}
@@ -511,10 +512,13 @@ final class Link extends WebSocketListener implements Decoder.Listener {
             desktopOutput=null;
         }
     }
-    private synchronized void locked(Boolean sharing,Boolean tailnet,String peer) {
+    private synchronized void locked(Boolean sharing,Boolean tailnet,String peer,boolean offered) {
         if(closed)return;
+        boolean direct=offered && ready && pairing.canResume() && socket instanceof MacSockets session
+                && (session.direct() || tls && !pairing.pin.isEmpty() && !pairing.headscale());
+        boolean verified=direct || ready && tls && pairing.matchesSavedDevice();
         closeTransport();
-        ui.locked(sharing,tailnet,ready && tls && pairing.matchesSavedDevice() ? pairing.origin : null,peer);
+        ui.locked(sharing,tailnet,verified ? pairing.origin : null,peer,direct);
     }
     @Override public void fail(String reason) {fail(reason,false);}
     private synchronized void fail(String reason,boolean rejected) {

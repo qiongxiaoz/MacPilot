@@ -47,6 +47,17 @@ class PublicAccess(unittest.IsolatedAsyncioTestCase):
         return [json.loads(line) for line in output.getvalue().splitlines()
                 if json.loads(line).get("event") == "p2p_grants"]
 
+    async def test_discovery_uses_the_same_state_directory_as_the_pairing_registry(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        host = Host("https://example.test", SimpleNamespace(state_dir=folder), lambda: False)
+        self.addCleanup(host.auth.devices.db.close)
+        direct = DirectHost(host, desktop.emit)
+        # Check the path before allowing any reconciliation or file access.
+        self.assertTrue(direct.folder == folder / "Direct")
+        await direct.reconcile()
+        self.assertFalse(direct.granted())
+        self.assertIsNotNone(self.binding.load())
+
     async def test_revoke_while_off_only_removes_public_binding_and_requires_exact_id(self):
         events = await self.submit("p2p-revoke " + self.fp[:5], "p2p-revoke " + self.fp)
         self.assertEqual([(e["devices"], e["failed"]) for e in events], [([self.fp], True), ([], False)])

@@ -22,7 +22,7 @@ final class LoginCanvas extends WebView {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Consumer<String> receiver;
     private WebMessagePort port;
-    private boolean disposed;
+    private boolean disposed, directKeys, authenticated;
 
     @SuppressLint("SetJavaScriptEnabled")
     LoginCanvas(Context context, Consumer<String> receiver) {
@@ -97,6 +97,13 @@ final class LoginCanvas extends WebView {
             port.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){
                 @Override public void onMessage(WebMessagePort p,WebMessage msg) {
                     if(disposed || p!=port || msg.getData()==null)return;
+                    if("keysFocus".equals(msg.getData())){
+                        // A WebView can focus the local field after a canvas tap
+                        // without asking Android to display the soft keyboard.
+                        if(directKeys && authenticated)main.postDelayed(LoginCanvas.this::openKeyboard,80);
+                        return;
+                    }
+                    if("authenticated".equals(msg.getData()))authenticated=true;
                     if("ready".equals(msg.getData()))deliver(Language.english()?"language:en":"language:zh");
                     receiver.accept(msg.getData());
                 }
@@ -105,7 +112,16 @@ final class LoginCanvas extends WebView {
         });
     }
 
+    private void openKeyboard(){
+        if(disposed || !isShown() || !hasWindowFocus() || !directKeys || !authenticated)return;
+        if(!hasFocus() && !requestFocus())return;
+        var ime=getContext().getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if(ime!=null)ime.showSoftInput(this,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+    }
+
     void deliver(String message) {
+        if("direct-keys".equals(message))directKeys=true;
+        if("hide".equals(message) || "close".equals(message))authenticated=false;
         if(!disposed && port!=null)port.postMessage(new WebMessage(message));
     }
     void dispose() {

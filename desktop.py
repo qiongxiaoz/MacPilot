@@ -1,5 +1,6 @@
 """Private stdio bridge for the native menu bar app. No additional listening port."""
 import asyncio
+import hashlib
 import json
 import secrets
 import os
@@ -129,11 +130,18 @@ def report_grants(host, *, failed=False):
     devices = host.auth.devices
     granted = host.direct.granted()
     ids = [devices.fingerprint(pub) for pub in devices.public_keys() if pub in granted]
-    emit("p2p_grants", devices=ids, remaining=host.direct.remaining(), failed=failed)
+    keys = {devices.fingerprint(pub): hashlib.sha256(key).hexdigest() for pub in granted
+            if (key := devices.login_key(pub, approved=False))}
+    approved = [devices.fingerprint(pub) for pub in granted if devices.login_key(pub)]
+    emit("p2p_grants", devices=ids, remaining=host.direct.remaining(), failed=failed,
+         loginKeys=keys, loginGranted=approved)
 
 
 async def change_grant(host, command):
     action, _, fingerprint = command.partition(" ")
+    digest = None
+    if action == "login-grant":
+        fingerprint, _, digest = fingerprint.partition(" ")
     devices = host.auth.devices
     matches = [pub for pub in devices.public_keys() if devices.fingerprint(pub) == fingerprint]
     ok = False
@@ -141,8 +149,10 @@ async def change_grant(host, command):
         if action == "p2p-grant":
             if not host.check_lock(force=True):
                 ok = await host.direct.grant(matches[0])
-        else:
+        elif action == "p2p-revoke":
             ok = await host.direct.revoke(matches[0])
+        elif action in ("login-grant", "login-revoke"):
+            ok = await host.direct.change_login(matches[0], digest)
     report_grants(host, failed=not ok)
 
 
@@ -201,7 +211,7 @@ async def commands(host, pin, actions, pilot):
                 emit("pair", link=host.origin+"/#"+host.auth.token+suffix)
             elif command == "cancel":
                 host.auth.token=""
-            elif command.startswith(("p2p-grant ", "p2p-revoke ")):
+            elif command.startswith(("p2p-grant ", "p2p-revoke ", "login-grant ", "login-revoke ")):
                 await change_grant(host, command)
             elif command.startswith("revoke "):
                 if host.device and host.auth.devices.fingerprint(host.device) == command[7:]:
@@ -234,6 +244,7 @@ async def supervise(host, pin, proxy):
         emit(event, **fields)
 
     host.direct = DirectHost(host, emit)
+    host.direct.login_changed = lambda: report_grants(host)
     await host.direct.reconcile()
     pilot=Pilot(host, pilot_event)
     host.pilot_handler=pilot.request

@@ -27,7 +27,7 @@ When a setup error appears, select **View setup guide** to open the relevant scr
 
 ## Choose a network and video quality
 
-**Same Network** works over your home Wi-Fi. Select **Same Network** in the **Connection** row on the Host tab. Allow local network access when prompted. Pair again after a change to the Mac's local address.
+**Same Network** works over your home Wi-Fi. Select **Same Network** in the **Connection** row on the Host tab. Allow local network access when prompted. MacPilot can use this pairing for [direct internet access](../DIRECT.md) on Android.
 
 **Tailscale** connects over cellular or another Wi-Fi network and supports signing in to a locked Mac. Choose the left option in the **Connection** row.
 
@@ -92,13 +92,14 @@ Open [ChatGPT for Mac](https://chatgpt.com/download/), sign in and select [Skydi
 
 ## Sign in to a locked Mac
 
-Set up remote access while you are beside the Mac. Pair over Tailscale and keep the Mac awake with your user signed in. After a restart, unlock it locally first.
+Keep the Mac awake, the current user signed in and MacPilot running. Sign in locally after a restart. Remote sign-in cannot wake a sleeping Mac or unlock FileVault.
 
-1. Choose **Remote Login → Open Sharing Settings** in the host. In **System Settings → General → Sharing**, enable [Screen Sharing](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac).
-2. Click the info button beside Screen Sharing. Set **Allow access for** to **Only these users** and add just your Mac account. Use Mac account authentication. Limit access to trusted networks and leave public port forwarding and shared VNC passwords off.
-3. Return to the host and choose **Check Again** on the right. Before leaving home, switch your phone to cellular and test the connection.
-4. When Android receives a lock notice, it clears the picture and stops sending audio. Tap **Connect Mac** or **Check & Reconnect**, then choose **Sign In to Mac**.
-5. Verify the hostname and sign in with the same Mac account that runs Skydive. Choose the current desktop. If the lock screen appears, finish signing in there. HD resumes automatically after unlock. You can also select **Resume HD**.
+1. On the Mac, choose **Remote Login → Open Sharing Settings**. In **System Settings → General → Sharing**, turn on [Screen Sharing](https://support.apple.com/guide/mac-help/turn-screen-sharing-on-or-off-mh11848/mac) yourself. Under **Only these users**, allow just your Mac account. Restrict access to trusted networks and select **Check Again** in MacPilot. Leave SSH, shared VNC passwords and public port forwarding off.
+2. For **direct internet access**, use MacPilot 0.7.3 or later on Mac and Android. Choose **Same Network**, turn off **Tools and files only**, start the host and [configure signaling](../DIRECT.md). Enable **Direct over internet**. Under **Phones**, select **Allow direct access** for the paired phone if needed. For Tailscale, pair in hostname mode and skip to step 4.
+3. Enroll a fingerprint on Android. With the Mac unlocked, connect to the desktop once on the same Wi-Fi to sync the phone’s sign-in key, even after an upgrade. In **Phones**, check the phone ID and choose **Allow sign-in → Verify on Mac**. Each phone starts with sign-in disabled.
+4. Lock the Mac. To test direct access over 5G, turn off Wi-Fi and VPN on the phone. Tap **Connect Mac** or **Check & Reconnect**, then **Sign In to Mac**. Verify the Mac. Direct access requires a biometric check on the phone each time. Enter your Mac account and password and select the current desktop. HD resumes automatically after unlock.
+
+MacPilot does not save your Mac password. Direct sign-in uses the built-in viewer over the encrypted device connection. It needs no new public listener, relay or signaling server change. In **Phones**, **Revoke sign-in** preserves ordinary direct access and local pairing. Revoking direct access also removes direct sign-in.
 
 <p align="center"><img src="../assets/en/remote.png" width="410" alt="Remote Login tab with Open Sharing Settings on the left and Check Again on the right"></p>
 
@@ -106,7 +107,7 @@ The built-in viewer keeps a read-only Screen Sharing connection open during HD p
 
 ### Use another viewer
 
-If your Mac requests a different sign-in method, open **Other Viewers** on Android. Choose a compatible client such as [AVNC](https://f-droid.org/packages/com.gaurav.avnc/) or [bVNC](https://play.google.com/store/apps/details?id=com.iiordanov.freebVNC). For manual setup, copy the paired hostname, use port 5900 and choose Mac user authentication.
+External viewers require a separate private connection. In Tailscale hostname mode, if your Mac requests a different sign-in method, open **Other Viewers** on Android. Choose a compatible client such as [AVNC](https://f-droid.org/packages/com.gaurav.avnc/) or [bVNC](https://play.google.com/store/apps/details?id=com.iiordanov.freebVNC). For manual setup, copy the paired hostname, use port 5900 and choose Mac user authentication.
 
 Sign in to your current desktop, return to Skydive Mobile and tap **Check & Reconnect** as needed. If sign-in times out, check that both apps are up to date and select **Check & Reconnect**.
 
