@@ -1,125 +1,51 @@
-<p align="center">
-  <a href="#product-demo"><picture><source media="(max-width: 700px)" srcset="assets/readme/hero-en-mobile.webp"><img src="assets/readme/hero-en.webp" width="100%" alt="Skydive Mobile · Your Mac desktop on Android. Move the pointer. Talk hands-free."></picture></a>
-</p>
+# MacPilot
 
-<p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> &nbsp; <a href="RELEASE_NOTES.en.md"><img src="assets/readme/release.svg" height="22" alt="Release v0.4.5"></a> <a href="LICENSE"><img src="assets/readme/license.svg" height="22" alt="MIT License"></a><br>
-  <a href="#product-demo">Demo</a> &nbsp;·&nbsp; <a href="GETTING_STARTED.en.md">Setup</a> &nbsp;·&nbsp; <a href="#let-your-agent-install-skydive-mobile">Agent&nbsp;install</a> &nbsp;·&nbsp; <a href="#build-from-source">Source</a>
-</p>
+Control your Mac from an Android phone. Scroll through a window, type with your phone’s keyboard, or transfer files without sharing the screen.
 
-<p align="center">
-  <strong>Skydive Mobile</strong> is an independent, open-source Android companion for OpenAI’s <a href="https://learn.chatgpt.com/docs/features/skydive">Skydive</a> on Mac.
-</p>
-
-## Get the apps
-
-Download the Mac host for Apple silicon and the Android app, or [build from source](#build-from-source).
-
-<p align="center">
-  <a href="https://github.com/kisara115522/Skydive-Mobile/releases/download/v0.4.5/Skydive-Mobile-0.4.5-Mac-arm64.pkg"><picture><source media="(max-width: 700px)" srcset="assets/readme/mac-en-mobile.webp"><img src="assets/readme/mac-en.webp" width="48%" alt="Download the Mac host · Apple silicon · macOS 14+ · PKG"></picture></a>&nbsp;&nbsp;<a href="https://github.com/kisara115522/Skydive-Mobile/releases/download/v0.4.5/Skydive-Mobile-0.4.5-Android.apk"><picture><source media="(max-width: 700px)" srcset="assets/readme/android-en-mobile.webp"><img src="assets/readme/android-en.webp" width="48%" alt="Download the Android app · Android 10+ · APK"></picture></a>
-</p>
-
-<p align="center">
-  <a href="RELEASE_NOTES.en.md#verify-your-download">Verify downloads</a> &nbsp;·&nbsp; iOS&nbsp;<strong>Coming soon</strong>
-</p>
-
-## Product demo
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/assets/demo/skydive-en.mp4"><picture><source media="(max-width: 700px)" srcset="assets/readme/tour-en-mobile.webp"><img src="assets/readme/tour-en.webp" width="100%" alt="Product tour · Pair your phone, control the pointer, talk to Skydive and reconnect in place. Open the video with sound."></picture></a>
-</p>
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/assets/demo/skydive-en.mp4"><strong>Download the original v0.4.1 video with sound</strong></a> &nbsp;·&nbsp; 24 seconds &nbsp;·&nbsp; MP4
-</p>
-
-<details>
-<summary>Play the original v0.4.1 video here without sound</summary>
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/assets/demo/skydive-en.gif" width="288" alt="Skydive Mobile pairing, landscape mode, remote clicks, voice and reconnection">
-</p>
-
-</details>
-
-## Let your agent install Skydive Mobile
-
-Give this prompt to an agent that can run commands on your Mac. [See what it will do](install/en.md).
-
-```text
-Follow this guide to install and verify Skydive Mobile on my Mac and Android phone.
-https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/install/en.md
-```
+0.7.6 beta · Android 10+ · macOS 14+ on Apple silicon · [简体中文](README.md)
 
 ## Connect for the first time
 
-1. **Open the Mac host.** Launch Skydive Mobile from Applications. Allow Screen Recording and reopen the app if macOS prompts you. The double chevron in the menu bar opens the host panel.
-2. **Choose a display.** On the same Wi-Fi, select **Same Network** on the Mac. Pick the display running Skydive and set **Phone audio** to **Meter**. Select **Start Host → Add Phone**. For cellular access, [set up Tailscale](GETTING_STARTED.en.md#away-from-home) before pairing.
-3. **Scan the code on your Mac.** On Android, tap **Scan QR Code**, check the Mac address and tap **Connect**. Each code works once and expires after five minutes. Next time, just tap **Connect Mac**.
+1. [Build and install both apps](#build-from-source). The upstream Skydive Mobile downloads do not include MacPilot features.
+2. Join the same Wi-Fi network on both devices. On the Mac, select **Same Network** and choose **Start Host → Add Phone**. Allow Screen Recording if you want to see the desktop.
+3. On Android, tap **Scan QR Code** and confirm the device. Use **Connect Mac** on subsequent visits. For files and app controls without screen sharing, choose **Tools only**.
 
-<p align="center">
-  <img src="assets/en/add.png" width="37%" alt="Mac host with Add Phone highlighted">
-  <img src="assets/en/pair.png" width="37%" alt="Sample pairing code on the Mac">
-  <img src="assets/en/android.png" width="20%" alt="Android home screen with Scan QR Code">
-</p>
+## Desktop and keyboard
 
-Both apps follow the system language. Use the globe on your Mac or **Language** on Android to switch between English and Simplified Chinese.
+Grant Accessibility on the Mac and enable mouse control and remote keyboard input in MacPilot. These permissions apply to all paired phones.
 
-[Illustrated setup guide](GETTING_STARTED.en.md) · [Mac host guide](mac/README.md) · [Troubleshooting](GETTING_STARTED.en.md#troubleshooting)
+- Tap **Control** to click and scroll with one finger. Pinch to zoom and use two fingers to pan.
+- Stop voice forwarding before typing. Tap a text field to open your keyboard. Return dismisses the keyboard without sending the message.
+- If the keyboard stays closed, check the caret and tap **Remote keyboard** within 30 seconds. Some apps expose only the active window. A focus change inside that window can send edits to another field. Avoid entering sensitive information.
 
-## View and control your desktop
+## Away from home
 
-- **See the whole display.** Turn your phone sideways to hide the toolbars. Double-tap or pinch to zoom, drag to pan and tap **Fit** to reset the view.
-- **Virtual mouse.** Grant Accessibility on the Mac and enable **Allow mouse control from paired phones**. Tap **Control** to use direct touch. Tap to click or swipe vertically with one finger to scroll the pane where you start (both apps 0.6.19 or later). Hold and slide to drag. Tap **Touch** to switch to the trackpad and slide one finger to move the pointer. Lift to release. Use two fingers to pan or zoom. Tap **Exit Control** to return to viewing.
-- **Keyboard access.** Starting with MacPilot 0.7.5 on the Mac, **Allow remote keyboard input** applies to all paired phones. It starts off and persists across restarts. Turning off mouse control also disables the keyboard. Enable it again separately.
-- **Type directly with 0.7.6 on both devices.** End calls and stop voice forwarding. In **Control**, use direct touch to tap a regular text field. When MacPilot can verify the field and caret, the phone keyboard opens automatically. Choose Chinese words on the phone to enter them on the Mac. Backspace deletes text. Return dismisses the keyboard without sending. Review your message and send it manually. Tap the field again after three minutes or when switching windows. MacPilot never retries uncertain edits automatically.
-- **If the caret blinks but the keyboard stays closed.** Apps such as WeChat may provide no field information to macOS. A blinking caret can trigger a hint only. In **Control**, tap the field, check that the caret is in a regular text field, then tap **Remote keyboard** within 30 seconds. If MacPilot can verify only the window, a focus change within it could put text or a deletion in the wrong field. MacPilot blocks recognized password fields and common standalone terminals. It cannot identify every custom control. Avoid sensitive information.
-- **Older versions.** If either device runs an older version, draft one line, tap **Choose field** if needed, then tap **Insert** to write at the verified caret. Older clients that support only Codex remain limited to Codex.
-- **Resume after a drop.** On Android, audio pauses and the last frame stays visible. The app retries in the foreground and shows a notice after about a second. You can cancel at any time.
+For cellular access, [configure a discovery service](DIRECT.md) and approve each phone on the Mac. Reconnect once on the same Wi-Fi to sync the settings. MacPilot sends the desktop, audio and files directly between paired devices. If the network blocks direct connections, try another network. There is no relay.
 
-## Talk to Skydive
+[Signing in to a locked Mac](mac/README.md#sign-in-to-a-locked-mac) requires separate approval. Keep the Mac awake. After a network interruption, leave the app in the foreground to reconnect.
 
-**Voice modes.** Choose **Phone Mic** on your Mac. On Android, tap the waveform to switch between Push to Talk and Live Mic. Hold to speak and release to mute, or tap **Start mic** for continuous audio. Tap the red button to mute. The microphone stays below the desktop. New sessions start muted. On Android, automatic reconnection in the foreground can resume an active Live Mic session and keeps your mute setting.
+## Codex voice (experimental)
 
-<p align="center">
-  <img src="assets/en/active.png" width="100%" alt="The entire desktop remains visible above the active microphone">
-</p>
+Use the phone as the microphone and speaker while watching a Codex conversation on the Mac. For this mode, install **Skydive Mobile Mic** and use macOS 14.2 or later. End the call in Codex before stopping audio forwarding on the phone.
 
-Keep **Skydive Mobile Mic** selected in the Mac installer. With your phone upright, hold **Test Mic** and check the level. On the Mac, stop the host, select **Phone Mic** and start the host again. Select **Use Phone as Mac Input**. Choose **Skydive Mobile Mic** in Skydive and keep your usual speakers or headphones for output.
-
-Grant Skydive Mobile Accessibility access and enable **Allow paired phones to send Skydive shortcuts** in the host settings. Check the shortcuts on your Mac before you start.
-
-| On Android | On your Mac |
-| --- | --- |
-| Skydive → Start Listening | Sends <kbd>Option</kbd> + <kbd>Space</kbd> once |
-| Hold to Talk | Streams your voice while you hold the button. Release to mute. |
-| Skydive → End Listening | Sends <kbd>Shift</kbd> + <kbd>Command</kbd> + <kbd>.</kbd> once |
-
-Confirm that listening has ended in Skydive before restoring your previous microphone. [Voice setup with screenshots](GETTING_STARTED.en.md#voice-setup)
-
-**Screenshots and recording.** At the bottom of Android Home, select **Screen capture**. Enable the paired home screen, desktop or Mac sign-in window separately. Select **Save**. Enabled pages can also appear during screen sharing.
-
-**Help at the point of failure.** Select **View setup guide** on an error to open the matching instructions and screenshot. Close the guide to return to the app. On Android, tap **Cancel automatic reconnect** to stop retries.
-
-## Remote access
-
-**Away from home.** Choose [Direct IP](GETTING_STARTED.en.md#away-from-home) for Tailscale or Headscale without MagicDNS. For sign-in to a locked Mac, choose Tailscale hostname mode and enable HTTPS.
-
-**When your Mac locks.** [Set up Screen Sharing](mac/README.md#sign-in-to-a-locked-mac) for your own account on a trusted network. On Android, tap **Sign In to Mac**. HD playback resumes after you unlock the desktop. Stay connected while viewing, as leaving the app or disconnecting may lock the Mac again. Revoking a phone ends its stream and built-in sign-in session. Close external viewers separately.
+For a separate call without sharing the desktop, choose a read-only session or a project you approved on the Mac. Both modes use the Codex account on your Mac. Desktop control and file transfers work without an AI account.
 
 ## Build from source
 
-Install [Xcode](https://developer.apple.com/xcode/) and [uv](https://docs.astral.sh/uv/getting-started/installation/) on an Apple silicon Mac. Android builds require JDK 21 and Android SDK 37.0.
+Install [Xcode](https://developer.apple.com/xcode/), [uv](https://docs.astral.sh/uv/getting-started/installation/), JDK 17 and Android SDK 37.0 on your Mac.
 
 ```sh
-git clone --branch v0.4.5 https://github.com/kisara115522/Skydive-Mobile.git
-cd Skydive-Mobile
-./mac/build.sh
+git clone https://github.com/qiongxiaoz/MacPilot.git
+cd MacPilot
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
 (cd android && ./gradlew :app:assembleDebug)
+./mac/build.sh
 ```
 
-The Mac build prints the installer path on the final `Package` line. The debug APK is at `android/app/build/outputs/apk/debug/app-debug.apk`. Switching between the debug and release signing keys requires a fresh installation and pairing.
+Run the Mac installer from the path printed by the build. Install `android/app/build/outputs/apk/debug/app-debug.apk` on Android. Keep the same signing identities when upgrading.
 
-## License
+[Mac permissions](mac/README.md#set-up-voice-and-clicks) · [Troubleshooting](GETTING_STARTED.en.md#troubleshooting) · [Detailed guide in Chinese](README.zh-CN.md)
 
-Original project code is available under the [MIT License](LICENSE). Third-party components retain their respective licenses. See the [offline viewer notices](shared/login/README.md#third-party-software) and `ThirdPartyNotices.txt` in the Mac app.
+Based on [Skydive Mobile v0.4.5](https://github.com/kisara115522/Skydive-Mobile/tree/2a81232616eda1e65331849b193200f13cd7a58d). See the [MIT license](LICENSE), [third-party notices](shared/login/README.md#third-party-software) and `ThirdPartyNotices.txt` in the Mac app.

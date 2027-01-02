@@ -1,93 +1,173 @@
-<p align="center">
-  <a href="#产品演示"><picture><source media="(max-width: 700px)" srcset="assets/readme/hero-zh-mobile.webp"><img src="assets/readme/hero-zh.webp" width="100%" alt="Skydive Mobile · 在 Android 上掌控 Mac 桌面，滑动操控，自由对话。"></picture></a>
-</p>
+# MacPilot 使用指南
 
-<p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong> &nbsp; <a href="RELEASE_NOTES.zh-CN.md"><img src="assets/readme/release.svg" height="22" alt="版本 v0.4.5"></a> <a href="LICENSE"><img src="assets/readme/license.svg" height="22" alt="MIT 开源许可"></a><br>
-  <a href="#产品演示">演示</a> &nbsp;·&nbsp; <a href="GETTING_STARTED.md">教程</a> &nbsp;·&nbsp; <a href="#让你的agent安装">Agent&nbsp;安装</a> &nbsp;·&nbsp; <a href="#从源码构建">源码</a>
-</p>
-
-<p align="center">
-  <strong>Skydive Mobile</strong> 是为 OpenAI <a href="https://learn.chatgpt.com/docs/features/skydive">Skydive</a> 独立开发的开源 Android 应用，支持远程操控 Mac 桌面与语音对话。
-</p>
+[项目首页](README.md) · [English](ENGLISH.md) · [首次连接](#首次连接) · [远程键盘](#桌面操控与文字输入) · [手机工具](#手机工具与文件收发) · [Codex 语音](#codex-语音) · [公网直连](#公网直连与锁屏登录) · [断线恢复](#断线与恢复) · [构建](#从源码构建) · [测试](#验证)
 
 ## 获取应用
 
-下载 Mac 主机（Apple 芯片）与 Android 客户端，或[从源码构建两端应用](#从源码构建)。
+MacPilot 0.7.6 测试版支持 Android 10 及以上版本，以及搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。请先[从源码构建](#从源码构建)。上游 Skydive Mobile 的安装包不包含 MacPilot 新增的功能。
 
-<p align="center">
-  <a href="https://github.com/kisara115522/Skydive-Mobile/releases/download/v0.4.5/Skydive-Mobile-0.4.5-Mac-arm64.pkg"><picture><source media="(max-width: 700px)" srcset="assets/readme/mac-zh-mobile.webp"><img src="assets/readme/mac-zh.webp" width="48%" alt="下载 Mac 主机 · Apple 芯片 · macOS 14+ · PKG"></picture></a>&nbsp;&nbsp;<a href="https://github.com/kisara115522/Skydive-Mobile/releases/download/v0.4.5/Skydive-Mobile-0.4.5-Android.apk"><picture><source media="(max-width: 700px)" srcset="assets/readme/android-zh-mobile.webp"><img src="assets/readme/android-zh.webp" width="48%" alt="下载 Android 客户端 · Android 10+ · APK"></picture></a>
-</p>
-
-<p align="center">
-  <a href="RELEASE_NOTES.zh-CN.md#验证下载文件">验证下载文件</a> &nbsp;·&nbsp; iOS&nbsp;<strong>Coming soon</strong>
-</p>
-
-## 产品演示
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/assets/demo/skydive-zh.mp4"><picture><source media="(max-width: 700px)" srcset="assets/readme/tour-zh-mobile.webp"><img src="assets/readme/tour-zh.webp" width="100%" alt="操作演示 · 扫码配对、鼠标操控、语音对话、原位重连。点击打开有声视频。"></picture></a>
-</p>
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/assets/demo/skydive-zh.mp4"><strong>下载 v0.4.1 原版有声演示</strong></a> &nbsp;·&nbsp; 24 秒 &nbsp;·&nbsp; MP4
-</p>
-
-<details>
-<summary>在本页观看 v0.4.1 原版演示（静音）</summary>
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/assets/demo/skydive-zh.gif" width="288" alt="Skydive Mobile 配对、横屏、操控、语音和重新连接演示">
-</p>
-
-</details>
-
-## 让你的agent安装
-
-将以下提示词发送给可操作这台 Mac 的智能助手。[查看完整安装与检查流程](install/zh.md)
-
-```text
-请读取以下指南，在我的 Mac 和 Android 手机上安装并验证 Skydive Mobile。
-https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/install/zh.md
-```
+- **Mac**　打开构建生成的 PKG 安装主机。使用桌面双向语音时，保留 Skydive Mobile Mic 组件。若只构建了主机 ZIP，解压后把 `MacPilot.app` 放入「应用程序」。
+- **安卓**　把生成的 APK 传到手机，确认来源后打开安装。升级时请沿用原签名，避免重新配对。
 
 ## 首次连接
 
-1. **打开 Mac 主机。** 在「应用程序」中打开 Skydive Mobile，按引导允许屏幕录制。若 macOS 提示退出并重新打开，按提示重开应用。点击菜单栏双箭头可随时打开主机面板。
-2. **选择共享屏幕。** 两端接入同一 Wi-Fi，在 Mac 选择「同一网络」和运行 Skydive 的显示器，将手机声音设为「仅测音」，点击「启动主机 → 添加手机」。使用 MacPilot 时，外出可选[公网直连或 Tailscale](GETTING_STARTED.md#在外面使用)。
-3. **扫描 Mac 上的配对码。** 在 Android 上点击「扫描配对码」，核对 Mac 地址后点击「连接」。每个配对码限用一次，5 分钟内有效。下次点击「连接 Mac」即可访问。
+手机和 Mac 连入同一 Wi-Fi，保持 Mac 解锁。在 MacPilot 选择「同一网络」。如果 Mac 同时接入有线网络，请在「局域网网卡」中选择 Wi-Fi。
 
-<p align="center">
-  <img src="shared/guide/add.png" width="37%" alt="Mac 主机上的添加手机按钮">
-  <img src="shared/guide/pair.png" width="37%" alt="Mac 配对码示例">
-  <img src="assets/android.png" width="20%" alt="Android 首页上的扫描配对码按钮">
-</p>
+1. **在 Mac 上选模式。** 需要看桌面时，选择要共享的显示器，按提示允许录屏。只使用工具和文件时，勾选「仅工具和文件 · 无需录屏」。
+2. **按需授权。** 远程点按需要 macOS 辅助功能权限和 MacPilot 的鼠标操控开关。打字还要开启「允许远程键盘输入」。在「设置 → 手机工具」选择需要的功能。这些开关适用于所有已配对手机。
+3. **配对手机。** 在 Mac 点「启动主机」→「添加手机」。安卓端点「扫描配对码」，核对设备，选「连接桌面」或「仅连接工具」。配对码只用一次，请勿分享。无法扫码时可从相册识别或粘贴配对链接。
 
-两端默认跟随系统语言。点击 Mac 主机面板顶部的地球图标或 Android 首页底部的「语言」，可分别切换简体中文和英文。
+配对后，手机首页可直接打开「连接 Mac」「工具面板」或「文件收发」。若 Mac 更换局域网地址，请按主机提示扫码更新地址。遇到权限问题可参考[图文排查手册](GETTING_STARTED.md#权限与连接排查手册)，部分图片沿用上游界面。
 
-[首次安装与权限图解](GETTING_STARTED.md) · [Mac 主机指南](mac/README.zh-CN.md) · [常见问题](GETTING_STARTED.md#常见问题)
+## 桌面操控与文字输入
 
-## 移动工作空间
+1. 在 Mac 上授权辅助功能，在 MacPilot 的「设置」开启鼠标操控。安卓进入远程桌面后点「操控」，轻点画面中的目标即可单击。在「直触」模式用一根手指上下滑动，就能滚动手指起点所在的区域，例如 Codex 聊天记录。长按可拖动，双指缩放或平移。点「直触」可切换到原有的触控板模式。
+2. 「设置」中的「允许远程键盘输入」对所有已配对手机生效。首次使用默认关闭，重启后保留选择。关闭鼠标操控会同时关闭键盘授权，之后需单独重新开启。输入前先挂断通话并停止语音转发。
+3. **直接打字。** 在「操控」的直触模式轻点 Mac 上的普通输入框。MacPilot 能验证输入框和光标时，手机会自动弹出键盘。用手机输入法选好中文词语后，文字直接写到 Mac。退格可删除文字，回车只收起键盘，不会发送消息。检查内容后，再点 Mac 应用里的发送按钮。
+4. **看见光标却没弹键盘时**，先在「操控」中点中目标输入框，确认光标在普通文字输入处，**从点击起 30 秒内**手动点「远程键盘」。微信等应用有时不向系统提供输入框信息。MacPilot 会在本机分析点击附近的画面，检测到闪烁光标时可提示你打开键盘。提示本身不会授权输入。
 
-- **查看桌面。** 横屏时工具栏自动收起。双击或双指缩放，拖动查看细节，点击「全景」恢复完整画面。
-- **桌面操控。** 在 Mac 开启辅助功能和「允许已配对手机操控鼠标」。手机选择「操控」后，在「直触」模式轻点目标即可点击，单指上下滑动滚动所在区域（两端需 0.6.19 或更新版本），长按拖动，双指平移或缩放。点「直触」切换到触控板，点「退出操控」回到观看模式。
-- **键盘授权。** 从 Mac 端 0.7.5 起，MacPilot「设置」中的「允许远程键盘输入」对所有已配对手机生效。首次使用默认关闭，重启后保留选择。关闭鼠标操控会同时关闭键盘授权，之后需单独重新开启。
-- **直接打字（两端均为 0.7.6）。** 挂断通话并停止语音转发，在「操控」的直触模式点选普通输入框。能验证输入框和光标时手机自动弹出键盘。中文在手机上选词后直接写入 Mac，支持退格。回车只收起键盘，不会发送消息。确认内容后手动发送。3 分钟后或切换窗口时请重新点选。未确认的输入不会自动重发。
-- **光标在闪但没弹键盘。** 微信等应用有时不向系统提供控件信息。闪烁光标只用于提示。在「操控」中点中目标，确认光标位于普通输入框，从点击起 30 秒内手动点「远程键盘」。若只能确认当前窗口，同一窗口内焦点改变可能误填或误删。系统标记的密码框和常见独立终端受限，部分自定义控件无法可靠识别。请勿输入敏感内容。
-- **旧版兼容。** 任一端为旧版时，仍可先写草稿，点「选位置」指定可验证的输入框，再点「填入」写到原光标处。仅支持 Codex 的旧版手机端仍限 Codex。
-- **原位重连。** 网络中断时，安卓手机暂停语音并保留最后一帧。应用在前台自动重连，超过约一秒会显示提示，可随时取消。
+**手动输入时请留意当前窗口。** 如果只能确认窗口，文字和退格会作用于该窗口当前的输入位置。同一个窗口内切换聊天或焦点也可能误填、误删，请先看清光标，位置变化后重新点选。系统标记的密码框和常见独立终端受限，部分自定义控件和内嵌终端无法可靠识别。请勿输入密码、验证码或其他敏感内容。
+
+每次选定位置后最多输入 3 分钟，超时或切换窗口后请重新点选。MacPilot 不读取输入框原文，不使用剪贴板，也不会自动重发。连接中断或结果不确定时，先检查 Mac 画面，再决定是否重新输入。
+
+**旧版兼容。** 任一端仍为旧版时，继续使用原有的「填入」方式。点「键盘」或「远程键盘」写一行草稿（最多 256 个字符），必要时点「选位置」重新点选可验证的输入框，再点「填入」。只有此时才会传输草稿。取消、退出操控或断线会清除草稿。仅支持 Codex 的旧手机端仍限 Codex，其他应用的输入需 Android 端 0.6.20 或更高版本。
+
+### 横屏查看 Mac 桌面
+
+轻触远程桌面显示工具栏，点顶部的旋转按钮切到横屏。麦克风和收起的 Codex 通话控件默认悬浮在右侧。横屏时轻触画面，在左下角选择显示方式。
+
+- **全景** 默认显示完整桌面。手机和 Mac 的宽高比不同时，画面周围会留黑边。
+- **铺满** 等比放大画面并居中裁切。想看边缘的菜单栏或程序坞，在 1 倍缩放下用两根手指同向拖动画面，操控鼠标时也可以。两指张开或捏合可缩放。再点「铺满」可复位缩放并回到中央。
+
+切换显示方式会复位手动缩放，保留桌面连接和当前通话。转回竖屏后，画面不再裁切。
+
+Android 0.6.12 起，如果语音按钮挡住内容，点横屏工具栏的「换边」就能把麦克风或通话条移到另一侧。操控时也能长按收起的通话条上的「Codex」换边。换边会保留当前静音状态和画面位置，返回首页后恢复默认位置。
+
+在「操控」中按一次手机返回键，会松开正在拖动的鼠标、退出操控并显示工具栏。桌面保持连接，已收起的 Codex 通话也会保持收起。
+
+### 单指切换 Mac 桌面
+
+1. 在 Mac 上准备两个相邻的[桌面空间或全屏应用](https://support.apple.com/zh-cn/guide/mac-help/mh14112/mac)。先确认键盘上的 Control + 左右方向键可以切换。
+2. 在 MacPilot「设置」里勾选「允许已配对手机切换桌面和全屏应用」，并在系统中为 MacPilot 授予辅助功能和录屏权限。该开关默认关闭，与鼠标、Skydive 语音权限独立。
+3. 手机上点「连接 Mac」，进入桌面画面，退出「操控」并点「全景」或横屏下的「铺满」复位手动缩放。在画面内单指左滑进入右侧空间，右滑进入左侧空间。一次只切换一屏。到达边界时不会循环，在多显示器环境下由 macOS 决定切换哪台显示器上的空间。
+
+放大时单指拖动画面，操控模式下单指移动鼠标。语音传输中、锁屏登录界面和「仅连接工具」模式都不能切换桌面。手机首次全屏时如出现系统手势提示，先关闭提示再滑动。
+
+## 手机工具与文件收发
+
+| 入口 | 用法和范围 |
+| --- | --- |
+| 应用 | 显示 CPU、内存、磁盘、电量和应用列表，约每 3 秒更新。支持搜索、只看运行中、打开和切换。启动目录包括 /Applications、/System/Applications、~/Applications 及其 Utilities 子目录。首次采样或无内置电池时可能显示横线。 |
+| 进程 | 每 4 秒读取当前用户的进程，最多 800 项。可搜索名称或 PID，按 CPU 或常驻内存排序。点支持退出的图形应用再确认，Mac 将请求正常退出。未保存的内容可能仍需在 Mac 确认。 |
+| 剪贴板 | 点「读取手机」或「读取 Mac」，可在中间文本框编辑，再点「写入 Mac」或「复制到手机」。仅传纯文本，上限为 16 KiB UTF-8。 |
+| 快捷 | 调节支持系统音量控制的输出设备，或切换静音。在 Mac「快捷指令」创建 MacPilot 文件夹，把要运行的指令放入，手机端刷新后点选并确认。适合无需弹窗、短时间完成的操作。若超时，请先在 Mac 查看结果。 |
+| 文件收发 | Mac 端点「打开 MacPilot Share 文件夹」，在 ~/MacPilot Share 放入测试文件或子文件夹。手机端点文件下载，或「上传到当前文件夹」。单文件最多 50 MiB，逐个传输，不覆盖同名文件。传输时保持前台，中途取消下载后，手机上可能留有未完成的文件。 |
+| 语音 | 按「说一句指令」或输入相同的中文指令。支持「打开微信」「切换到 Chrome」「查看进程」「打开剪贴板」「音量调到百分之三十」「静音」「运行快捷指令 工作模式」等。应用和快捷指令需要唯一匹配。 |
+
+### 离线语音指令
+
+「工具面板 → 语音」只识别预设中文指令。从 0.6.2 起随 APK 提供 [Vosk 中文小模型 0.22](https://alphacephei.com/vosk/models)，兼容没有 [Android 系统离线识别服务](https://developer.android.com/reference/android/speech/SpeechRecognizer#isOnDeviceRecognitionAvailable(android.content.Context)) 的手机。首次授权麦克风后再点一次「说一句指令」。模型在手机上解压，约需 66 MiB 可用空间，无需下载语言包。看到「正在听」后再说话，约 12 秒内说完一句。点「取消识别」、切换页面或退到后台会停止本次识别。
+
+从 Android 0.6.10 起，可以说「打开 Codex」。如果英文名听不准，也可以说「打开代码工具」。手机优先匹配同名应用，找不到「代码工具」时会查找 Codex。部分 Mac 上 Codex 显示为 ChatGPT，因此列表中没有 Codex 时会尝试打开唯一名为 ChatGPT 的应用。遇到重名时不会自动选择。此指令只打开或切换应用，不会发起语音通话。
+
+工具语音不会保存或上传录音，手机只向已配对的 Mac 发送操作与参数。识别无需互联网，执行操作时仍需连接 Mac。环境噪声、口音和中英文混合的应用名可能影响识别，可改用文字或点击示例。「运行快捷指令」仍需确认。识别器、模型及 JNA 的许可随包附在 [licenses](android/app/src/main/assets/licenses) 中。
+
+若要查看画面，请停止主机、关闭仅工具模式并按引导允许录屏。重新启动后在手机选择「连接 Mac」，通过桌面工具栏的「工具」可打开同一面板。鼠标控制另需辅助功能授权。外出可配置[公网直连](DIRECT.md)或使用 Tailscale。不要将主机端口开放到公网。
+
+Skydive 语音通道会把手机音频送到 Mac，相关服务可能有自己的订阅和额度要求。自定快捷指令调用的外部服务也由其提供方计费。上游 [图文指南](GETTING_STARTED.md) 适用于桌面和语音设置，部分图片仍使用原项目名称。iOS 保留上游版本。
+
+## 公网直连与锁屏登录
+
+升级保留已有配对和原手机的公网授权。要从手机移动网络连接，先按[直连配置与验证](DIRECT.md)设置独立的 HTTPS 发现服务。Mac 开启公网直连后，在「手机」页逐台授权。每部手机在同一 Wi-Fi 上用原配对重连一次。可分别撤销公网授权，同一时间只允许一部手机操控。以后点「连接 Mac」即可。未启用时可以照常使用原有连接。
+
+**[公网直连锁屏登录](DIRECT.md#公网直连锁屏登录)** 需 Mac 和 Android 两端均为 0.7.3 或更高版本，默认关闭。本人配置系统屏幕共享后，在同一 Wi-Fi 下连接一次，再在 Mac 的「手机」页单独允许这部手机登录。外出时可用 5G 连接，每次登录先验证手机指纹。从 MacPilot 安卓端 0.7.4 起，兼容的 Android 11 及以上手机可选择[在手机上保存登录信息](DIRECT.md#在手机上保存登录信息)。无需更改信令服务。
+
+**MacPilot 不提供业务中继。** 为控制个人维护成本，画面、语音、操控和文件只在已配对设备间加密直传。若网络不允许直连，即使能发现 Mac 也无法建立会话，请重试或换个网络。
+
+## 断线与恢复
+
+- 同一台已配对手机留在前台时，远程桌面和工具会自动重连。约一秒内恢复的抖动不弹提示。中断较久时，手机显示等待或重连进度，可随时取消。重试间隔逐步增加，最长 16 秒。
+- 通过指纹登录进入高清桌面后，登录连接或画面连接意外中断时，手机会用原配对重新检查 Mac 状态，不会重发密码。若 Mac 已重新锁屏，需要再次验证指纹。
+- 高清桌面播放中，即使心跳正常，解码器约 1 秒没有输出新画面也会提示「画面暂停，正在恢复」，并请求关键帧。约 2 秒时重置解码器，约 5 秒仍未恢复时自动重连。画面停滞期间会暂停桌面操控，避免点错位置。
+- 语音心跳过期时先暂停收发，丢掉排队的旧音频。短暂中断保留原会话，单独的语音超时不会中断正常的桌面。持续约 5 秒没有桌面心跳或画面回执时，两端重新验证连接。重新收到画面和主机确认后，手机会尝试恢复之前已获准的实时麦克风或双向语音，保留静音状态。
+- 手动停止、取消恢复、切到后台或失去麦克风权限后，需要主动开麦。按住说话不会在断线重连后自动开启。Mac 锁屏、配对失效、授权撤销或身份校验失败时停止恢复。手机不会补发点击、文字或升级请求。
+
+## Codex 语音
+
+两种通话都需要在 Mac 上登录 Codex，并使用该账号的额度。语音功能仍在实验阶段。需要打字时，请先挂断通话并停止语音转发。
+
+- 想看桌面上的实时对话，用[双向语音](#在远程桌面使用双向语音)。通话由 Mac 上的 Codex 窗口发起。
+- 想在手机上选择只读会话或已授权项目，用[独立通话](#从手机发起独立通话)。无需共享桌面。
+
+### 在远程桌面使用双向语音
+
+两端都需要 0.6.16 或更高版本，Mac 需要 macOS 14.2 或更高版本和支持语音通话的 Codex 桌面端。手机负责收音和播放，远程桌面显示 Codex 窗口。对话内容、实时显示和历史记录由桌面端处理。
+
+1. 在 MacPilot 主机选择「手机麦克风」，将 Mac 声音输入切换到 Skydive Mobile Mic。打开「允许已配对手机使用双向语音（Codex）」。此开关对所有已配对手机生效，退出 MacPilot 后关闭。
+2. 打开 Mac 上的 Codex，选好对话。若应用单独选择了麦克风，请确认也使用 Skydive Mobile Mic。其他使用该虚拟输入的 Mac 应用同样可能听到手机的声音。
+3. 手机连接远程桌面，在工具栏的语音模式中选择「双向语音 · Codex」，再点麦克风。首次使用按提示授权手机麦克风和 Mac 系统音频录制，授权后如已停止请重新点麦克风。若找不到音频服务，先打开桌面端语音界面再试。
+4. 等手机显示「双向」，用「操控」在 Codex 窗口发起语音通话。手机上点「静音」可停麦，仍能听到回复。横屏时「退出操控」贴在语音栏对侧，点「双向」可让两者换边。建议戴耳机，手机回声消除能力因机型而异。
+5. **先在 Codex 窗口挂断，再在手机点「停止」**。停止转发、断线、退到后台或撤销授权后，Codex 声音可能重新从 Mac 播放，桌面端通话可能仍在继续。
+
+从 0.6.17 起，双向语音会在网络拥堵时跳过积压的旧音频。手机先尝试较短的播放缓冲，若本次转发中出现两次缓冲不足，会恢复原有缓冲。Codex 桌面端仍负责判断何时打断回复。
+
+转发范围是 Codex 应用，含其他会话声音和提示音。主机只选择签名和身份符合条件的 Codex 音频进程，无法识别时会停止。转发使用已配对的桌面连接，MacPilot 不保存这路音频，也不额外创建会话或通话记录。桌面端沿用当前 Codex 会话的权限和项目设置，下面独立通话的只读模式和项目授权列表仅适用于独立通话。两种模式不能同时使用。
+
+### 从手机发起独立通话
+
+1. 只读通话需两端 0.6.4 或更高版本，项目开发需两端 0.6.5 或更高版本。项目对话记录、继续上次会话和断线恢复需两端 0.6.6 或更高版本。Mac 上先用 ChatGPT 账号登录 Codex。需要支持实时语音和 WebRTC 的 Codex App Server。通话使用账号额度，麦克风音频会经 Mac 发给 Codex。手机无需 API 密钥。
+2. 在 MacPilot 的设置中打开「允许已配对手机发起 Codex 语音通话」，启动主机，保持 Mac 解锁。仅工具模式也可使用。此开关对所有已配对手机生效，每次退出 MacPilot 后关闭。
+3. 在已配对的手机首页点「Codex 语音通话」，默认选中「只读通话」。点「开始通话」并授权麦克风。只读通话使用独立的临时会话，不接管桌面已有聊天。建议先戴耳机测试。
+4. 「静音」只暂停发送麦克风内容，仍会消耗通话额度。点「挂断」或离开通话页结束。只读通话和旧版项目通话单次最长 30 分钟。Mac 锁屏、关闭开关或撤销配对也会结束通话。
+
+音频由手机通过已配对的连接传给 Mac，再由主机使用 WebRTC 与 Codex 通信。回复沿原路返回。通话不捕获系统扬声器，不调用本地语音模型，不依赖录屏或虚拟麦克风。使用实验接口，升级 Codex 后需重新验证。
+
+#### 从桌面工具栏发起独立通话
+
+1. Android 0.6.9 起支持在远程桌面中通话。要在通话时同时操控鼠标和切换桌面，请使用 0.6.10 或更高版本的 Mac 主机。先在 Mac 设置里开启 Codex 语音，项目开发还需逐个授权文件夹。
+2. 连接 Mac 后轻触桌面显示工具栏，点顶部「Codex」，选择「只读通话」或「项目开发」，点「开始通话」。项目模式仍需核对项目并确认。打开面板会停止原来的桌面送音。
+3. 接通后点「收起通话，查看桌面」即可边说边操作。通话按钮在竖屏底部或横屏侧边，可静音、恢复麦克风或挂断，点「Codex」可重新展开。通话期间桌面麦克风和工具面板暂不可用。挂断会保留桌面连接，原来的麦克风需手动重新开启。
+4. 远程桌面断开或应用进入后台时通话会结束。Codex 语音只接收通话音频，不会自动看到桌面画面。
+
+### 用语音新建或继续开发项目
+
+1. 两端升级到 0.6.7 后，在 MacPilot「设置」开启 Codex 通话，在「语音开发」点「添加项目文件夹…」。选择一个已有项目或新建空文件夹，点「授权写入」。重复这一步可逐个添加最多 64 个项目。请选择具体项目目录，避免选择包含多个仓库的上级目录。所有已配对手机都可以选择这些项目。为方便区分，不能同时添加同名文件夹。
+2. 在安卓「Codex 语音通话」选「项目开发」→「开始通话」。若有多个项目，在「选择项目」列表中点选一个，再核对文件夹名，点「确认并接通」。只有一个项目时直接进入确认。手机不能输入 Mac 路径。只读通话仍使用空的临时目录。
+3. 新项目可以说「请直接创建一个本地可用的倒计时网页，写入 index.html，完成后告诉我如何打开」。接着可以说「请加一个暂停按钮，保留原有功能」。继续已有项目时，明确说出要修改的部分。需要开发任务时，保持通话页在前台，等到任务结束再挂断。
+4. 通话页显示 Codex 派发任务的状态，检测到文件变动时显示数量和文件名。统计包括 Codex 报告的补丁，以及任务期间项目顶层普通可见文件的变化。顶层超过 512 项时只统计补丁。子目录中通过命令生成的文件可能未计入，其他程序同时改动的文件也可能被计入。任务结束不代表测试通过。
+5. 两端升级到 0.6.6 后，确认接通的项目通话会保存在 Mac 的 Codex 中。项目会话名为「MacPilot · 文件夹名」或「MacPilot · 文件夹名 · Voice」。同一台已配对的手机再次接通该项目时会尝试继续上次的会话。旧版临时会话无法补录。
+6. 手机上点「Codex 语音通话」→「项目开发」→「查看项目对话」，选择并确认要查看的项目。查看记录需要主机在线、语音开关和项目授权，无需打开麦克风。MacPilot 在 Mac 本地按配对手机和项目保存最近 60 条通话文字，每条最多 4000 个字符，不保存录音。撤销手机配对会清除该手机在 MacPilot 的记录，Codex 中的会话会保留。
+7. 项目通话没有 MacPilot 的 30 分钟限制。两端更新后，已接通的只读和项目通话中断时，手机会在前台尝试续接同一通电话，最长 60 秒。项目授权和设备身份必须保持一致。点「挂断」立即停止手机录音和重试。完全断网时，Mac 最迟在保留期结束时释放通话。若 Codex 语音中断，主机会尝试恢复声音，恢复失败时仍会等待当前任务结束。长时间断网、退出应用或 Codex 服务中断仍可能结束任务。
+
+**在手机上切换项目**
+
+等当前任务完成后挂断，再点「开始通话」选择另一个项目。切回原项目时会尝试恢复它自己的会话。断线重连只会尝试回到原项目。使用旧版手机时，Mac 端请只授权一个项目。
+
+从 Mac 主机 0.6.12 起，重新拨打已授权项目时，如果 Codex 明确报告旧会话记录不存在，MacPilot 会在同一项目新建会话。手机仍可查看 MacPilot 保存的文字记录。
+
+从 Mac 主机 0.6.13 起，同一部已配对手机确认接通同一项目或恢复语音时，MacPilot 会将该手机在本项目最近的对话文字作为历史发给 Codex，包括旧会话缺失后重新接通的情况。最多传 12 条、合计 6 KiB，每条最多 3 KiB。只读通话、仅查看历史和未确认保存历史的旧版通话不会发送这些记录。历史仅用于延续话题，不能代替新的任务指令或升级授权。
+
+从 Mac 主机 0.6.14 起，项目通话使用 Codex 的语音时间线。挂断时，英文交接提示作为内部语音事件保存。首次重拨旧版项目会话，或原会话被占用时，MacPilot 会在同一项目下新建「MacPilot · 文件夹名 · Voice」并带入上述近期文字。原会话保留，之前的英文提示也会留在原处。后续重拨会尝试继续使用新的语音会话。此功能依赖 Codex 的实验性本地语音记录支持，仅为 MacPilot 启动的项目通话进程启用。
+
+**在 Codex 桌面端查看通话**
+
+从 Mac 主机 0.6.15 起，在手机上正常挂断已确认保存历史的项目通话后，请在 Codex 的项目列表查找「MacPilot · 文件夹名 · 语音记录 月-日 时:分:秒」。每通生成一份独立记录，只收录本通最近 60 条文字中的完整问答。记录用于查看，不会重新执行口述指令。撤销配对不会删除已经存入 Codex 的副本。只读通话、仅查看历史、断线超时和被撤销授权的通话不生成记录。
+
+下次拨打时，MacPilot 仍会接续原来的语音会话，不会把桌面文字副本带回通话。部分 Codex 版本不会在最近列表中显示仅含语音的会话，或打开后正文为空。单独的文字记录依赖 Codex 实验性的分支导入功能。若导入失败，可在手机点「Codex 语音通话」→「项目开发」→「查看项目对话」核对近期文字，无需重新拨号。
+
+**撤销项目**
+
+在 Mac 端点对应目录旁的「撤销写入」，其余项目继续可用。关闭语音、退出 MacPilot 或点「撤销全部写入」都会清空授权。重新授权需要在 Mac 上操作。
+
+开发会话使用 Codex 工作区写入沙箱。Codex 可能读取项目内容并将相关上下文发给模型。工具命令的网络访问默认禁用，需额外授权的请求不会自动通过。挂断、离开页面、撤销当前项目写入、关闭语音或锁屏会结束开发通话，并请求中断当前任务。已落盘的改动不会自动回滚。需要下载依赖、签名或发布时，请在 Mac 上核对后单独操作。
 
 ## Skydive 语音控制
 
-**语音模式。** 在 Mac 上选择「手机麦克风」，通过手机上的波形按钮切换语音模式。按键语音按住说话、松开静音。实时语音下，选择「开启麦克风」持续传输语音，轻触红色按钮即可静音。语音控件位于桌面画面下方。新连接默认静音。Android 在前台自动重连时，会尝试恢复已开启的实时语音并保留静音状态。
-
-<p align="center">
-  <img src="assets/active.png" width="100%" alt="实时语音传输时，麦克风位于完整桌面画面下方">
-</p>
+**语音模式。** 在 Mac 上选择「手机麦克风」，通过手机上的波形按钮切换语音模式。按键语音按住说话、松开静音。实时语音下，选择「开启麦克风」持续传输语音，轻触红色按钮即可静音。横屏时语音控件悬浮在画面侧边。新连接默认静音。Android 在前台自动重连时，会尝试恢复已开启的实时语音并保留静音状态。
 
 安装 Mac 端时保留 **Skydive Mobile Mic** 组件。在竖屏下长按「按住测音」，确认电平随声音变化。停止 Mac 主机，选择「手机麦克风」并重新启动主机。点击「将 Mac 声音输入切换到手机」，确认 Skydive 使用 **Skydive Mobile Mic**，输出保留扬声器或耳机。
 
-为 Skydive Mobile 开启辅助功能权限，在主机设置中打开「允许已配对手机打开 Skydive 和发送语音快捷键」。首次使用前，请核对 Mac 上的快捷键。
+为 MacPilot 开启辅助功能权限，在主机设置中打开「允许已配对手机打开 Skydive 和发送语音快捷键」。首次使用前，请核对 Mac 上的快捷键。
 
 | 手机操作 | Mac 端行为 |
 | --- | --- |
@@ -97,28 +177,108 @@ https://raw.githubusercontent.com/kisara115522/Skydive-Mobile/main/install/zh.md
 
 在 Skydive 面板确认监听已结束后，再恢复原麦克风。[查看语音设置图解](GETTING_STARTED.md#让-skydive-听见你)
 
+## 截屏与排错
+
 **截屏与录屏。** 在 Android 首页底部打开「截屏与录屏」，分别勾选已配对首页、远程桌面和 Mac 登录窗口，点击「保存」。允许截屏的页面在投屏或共享屏幕时也可能显示。公网直连的锁屏登录窗口始终禁止截屏与录屏。
 
 **错误排查。** 选择错误提示中的「查看图文教程」，可直接打开对应的处理步骤和界面截图。关闭教程即可返回应用。Android 网络中断后会自动重连，可点「取消自动重连」退出。
 
-## 远程访问
+## 授权本机升级
 
-**外出连接。** 在 MacPilot 使用「同一网络」配对后，可为安卓手机[授权公网直连](DIRECT.md)。使用 Tailscale 或 Headscale 时，可选择 [IP 直连](GETTING_STARTED.md#在外面使用)，无需开启 MagicDNS。
+首次使用请先[安装两端应用](#获取应用)，再在 Mac 上启用 Codex 语音通话并授权本仓库的项目文件夹。
 
-**锁屏登录。** 可选择[公网直连锁屏登录](DIRECT.md#公网直连锁屏登录)或 Tailscale 域名模式。公网直连锁屏登录要求两端均为 MacPilot 0.7.3 或更高版本，需单独授权并在手机上验证指纹。在受信任的网络内为本人账户[配置系统屏幕共享](mac/README.zh-CN.md#锁屏后远程登录)，在手机上选择「在 App 内登录 Mac」。解锁后自动恢复高清画面。观看期间请保持连接，断开或切到后台可能使 Mac 重新锁屏。撤销配对会结束串流和内置登录会话，外部查看器需单独断开。
+**以后升级**　此功能只更新已安装的 MacPilot。每次都要指定设备和版本，并在 Mac 本机确认。不会自动更新、对外发布或部署到生产环境，也不会放行通用提权命令。
+
+1. 在本仓库按[从源码构建](#从源码构建)准备同签名、构建号更高的目标版本。Mac 端使用 `HOST_ONLY=1` 的签名构建，保留对应 ZIP 和同目录下的 `host-root/MacPilot.app`。当前用户需要有权写入应用程序目录。Android 使用本项目的 `app-debug.apk`，Mac 需装好 JDK 17 和 `~/Library/Android/sdk` 下的 platform-tools、Build Tools 36.0.0。手机可按下方步骤连接无线调试，也可用 USB 连接一台已授权调试的目标手机。
+2. 手机点「Codex 语音通话 → 项目开发」，选择本仓库并确认接通。点「申请升级 MacPilot…」，选择 Mac、Android 或两端，输入目标版本并点「提交申请」。支持语音工具的新会话也可以直接说「我授权这一次把 MacPilot 的 Mac 和 Android 两端升级到 0.6.9」，版本号按实际构建填写。旧会话没有语音工具时用按钮即可。只读通话没有此入口。
+3. 主机会核对设备、应用标识、版本、签名，备份旧版安装包。在 Mac 弹窗中核对设备及版本，90 秒内点「仅允许这一次」并完成系统身份验证。取消、超时或验证失败均不会安装。请保持通话和 Mac 解锁，写入前会再查授权。已提交给系统的安装无法通过挂断撤回。
+4. 两端一起升级时先更新 Mac，再更新手机。手机应用更新可能中断通话，请重新打开手机应用核对版本。Mac 需退出并重新打开 MacPilot 才会运行新版。若只确认 Mac 成功，先检查手机实际版本，再决定是否单独申请升级手机。
+
+旧版安装包保存在 `~/Library/Application Support/MacPilot/UpgradeBackups/`，不包含应用数据。升级入口只读取本地构建结果，不接受外部链接、安装路径或命令。语音申请采用 [Codex App Server 动态工具](https://learn.chatgpt.com/docs/app-server#dynamic-tool-calls-experimental)，手机安装使用 [ADB](https://developer.android.com/tools/adb) 和 [apksigner](https://developer.android.com/tools/apksigner)。
+
+### 安卓无线升级
+
+从 Mac 主机 0.6.16 起，升级时优先查找已通过 Android 无线调试配对的手机。手机上的 MacPilot 可以是旧版。Android 调试授权与 MacPilot 的远程桌面配对相互独立。
+
+1. 让 Mac 和 Android 11 或更高版本的手机连接同一个可信局域网，在手机「开发者选项」中打开「无线调试」。若 macOS 提示，请允许发起调试的应用访问本地网络。
+2. 首次使用可在 Mac 终端运行 `~/Library/Android/sdk/platform-tools/adb pair --qr`（本项目用 Platform Tools 37.0.3 验证），在手机点「使用二维码配对设备」扫码。也可按 [Android 无线调试指南](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi) 用 Android Studio 配对。以后通常只需开启无线调试。调试权限范围比安装应用更广，用完可关闭。
+3. 让目标手机保持在线。若同时连接多台无线调试手机，请先断开其余手机。若要指定 USB，请先关闭无线调试。确认时核对连接方式（Wi-Fi 或 USB）、机型、标识末四位和版本。断线或更换连接后需重新申请，安装过程中不会改用其他手机或连接方式。
+
+无线升级要求 ADB 已自动连接，并能通过 mDNS 找到同一局域网内的加密调试服务。仅发现配对码服务、手动连接的普通 TCP 地址和模拟器都不作为无线目标。发现失败时，请确认两端的 Wi-Fi 允许设备互访和组播，检查 VPN 是否影响本机局域网访问。需要时可恢复 USB 连接后重新申请。
 
 ## 从源码构建
 
-在 Apple 芯片 Mac 上安装 [Xcode](https://developer.apple.com/xcode/) 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。Android 构建环境使用 JDK 21 与 Android SDK 37.0。
+在 Apple 芯片 Mac 上安装 Xcode、uv、OpenJDK 17 和 Android SDK 37.0。编译 Mac 应用时使用非云同步目录，避免 Finder 属性影响代码签名。
 
 ```sh
-git clone --branch v0.4.5 https://github.com/kisara115522/Skydive-Mobile.git
-cd Skydive-Mobile
-./mac/build.sh
+git clone https://github.com/qiongxiaoz/MacPilot.git
+cd MacPilot
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
 (cd android && ./gradlew :app:assembleDebug)
+./mac/build.sh
 ```
 
-Mac 安装包路径显示在构建日志末尾的 `Package` 行。Android 调试包位于 `android/app/build/outputs/apk/debug/app-debug.apk`。调试包与发布包使用不同签名，切换时需重新安装并配对。
+如果只需要 Mac 主机，最后一步改为 `HOST_ONLY=1 ./mac/build.sh`，即可跳过虚拟麦克风驱动。
+
+首次构建 Android 时，Gradle 下载官方模型并校验 SHA-256。也可以把 [原始 ZIP](https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip) 放在 `android/.gradle/voice/vosk-model-small-cn-0.22.zip`。依赖缓存完成后可使用 `--offline` 构建。
+
+Android 调试包在 android/app/build/outputs/apk/debug/app-debug.apk。Mac 构建脚本会输出 .build 下的安装包或 ZIP 路径。默认使用本地临时签名，不含 Apple 公证。虚拟麦克风与上游共用驱动标识，无须重复安装。不要让两个主机同时占用同一端口。
+
+**保留 Mac 端录屏和辅助功能授权。** 临时签名会随构建变化，系统设置里的开关可能仍然打开，但新版无法使用旧授权。首次改用固定签名时，用本机钥匙串中的签名身份设置环境变量 `APP_SIGN_ID`，构建安装后重新授权一次。后续升级沿用该身份，并指定已安装的应用作为校验基准。
+
+```sh
+# 先在本机环境中设置 APP_SIGN_ID。不要将个人签名信息写入仓库。
+HOST_ONLY=1 MACPILOT_UPGRADE_FROM=/Applications/MacPilot.app ./mac/build.sh
+```
+
+也可单独运行 `./mac/check-upgrade.sh <已安装的.app路径> <待安装的.app路径>`。检查使用旧版的[代码签名指定要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)验证新版，不匹配就停止打包。检查不会安装应用或更改系统授权。
+
+## 验证
+
+`./mac/build.sh` 包含 Python、Swift、虚拟麦克风与打包后服务测试。只运行协议测试可用 `uv run --frozen --group mac --python 3.13 python -m unittest discover -s tests`。
+
+以下命令适用于单独的、没有个人配对记录的 Android 模拟器。工具面板测试使用模拟回复。
+
+```sh
+(cd android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
+adb -e install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb -e install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -e shell am instrument -w -e pilot true io.github.qiongxiaoz.macpilot.test/io.github.kisara115522.diverelay.LoginInstrument
+```
+
+将上面的 `-e pilot true` 换成 `-e voiceProject true` 可离线验证项目列表、选择和确认、历史隔离及重连校验。该测试不打开麦克风，也不连接真实项目。
+
+语音回归测试可将上面的 `-e pilot true` 换成 `-e asr true`，检查内置模型、静音、取消和重新打开。附加 `-e fixtures true` 可检查合成普通话指令。先把「打开微信」「查看正在运行的应用」「音量调到百分之三十」的 16 kHz 单声道 PCM16 小端裸音频分别放进调试应用的 `cache/wechat.pcm`、`cache/running.pcm` 和 `cache/volume.pcm`。还可将「打开 Codex」和「打开代码工具」分别放进 `cache/codex.pcm` 和 `cache/codeapp.pcm`，检查这两种说法能否打开应用列表中的 ChatGPT。在已授予麦克风权限且输入为静音的专用模拟器上，使用 `-e mic true` 检查录音按钮、取消、切换页面与超时。
+
+测试远程桌面时，在安装了 FFmpeg 或带 libx264 的 PyAV 的 Mac 上运行 `uv run --frozen --python 3.13 python ios/Tests/fixture.py`。先在专用模拟器关闭首次全屏教程，再执行下列命令。测试使用模拟画面，通过回环连接校验收到的手势方向、顺序和次数，不在 Mac 上发送按键。
+
+```sh
+adb -e reverse --no-rebind tcp:18861 tcp:18861
+adb -e shell am instrument -w -e player true io.github.qiongxiaoz.macpilot.test/io.github.kisara115522.diverelay.LoginInstrument
+adb -e reverse --remove tcp:18861
+```
+
+使用同一个测试服务和端口转发，在专用静音模拟器上授予测试应用麦克风权限，将 `-e player true` 换成 `-e desktopVoice true`，可测试远程桌面中接通、收起、静音、挂断和断线清理。只与本机测试服务交换数据。
+
+同一测试服务还支持 `-e recovery true`。仅在关闭真实音频、已授予模拟录音权限且已关闭首次全屏教程的专用模拟器上运行。测试依次暂停心跳，验证静默恢复、长中断提示、重新认证、保持静音和手动停止后不再开麦。
+
+要测试实际配对、断开后重连和文件往返，先在仓库根目录运行 `uv run --frozen --python 3.13 python -m tests.android_tools_loopback`，看到 Ready 后在另一终端执行下面的命令。测试主机仅监听本机回环，使用内存设备库、临时共享目录和模拟的 Mac 状态。测试替代系统文档选择器，验证 524,341 字节跨分块传输后一致。服务最长运行 120 秒，每次首次配对测试需重启服务。
+
+```sh
+adb -e reverse --no-rebind tcp:18864 tcp:18864
+adb -e shell am instrument -w -e loopback true io.github.qiongxiaoz.macpilot.test/io.github.kisara115522.diverelay.LoginInstrument
+adb -e reverse --remove tcp:18864
+```
+
+检查输出中对应的 `PASS` 和 `INSTRUMENTATION_CODE: -1`。真机还需验证中文离线识别、系统文件选择器、音频输出设备，以及自己创建的快捷指令。
+
+## 实现说明
+
+- Android 的 Link 和 FileTransfer 共用已有设备密钥与配对校验。/control 只传心跳和工具请求，/stream 才启动媒体，/files 每次只做一个已配对的文件操作。Mac 端的 pilot.py、desktop.py 将请求交给 HostModel、MacPilot 和 PilotTools。主机解锁、手机已配对且相应功能开启时才处理操作。
+- 文件选择借助 [Android 系统文档选择器](https://developer.android.com/training/data-storage/shared/documents-files)，只访问用户选中的文档。剪贴板由用户在前台手动读取，避免后台读取受限和意外同步。参见 [Android 剪贴板说明](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste)。
+- Mac 端只允许手机选择主机列出的应用和快捷指令。使用 [Apple 快捷指令命令行工具](https://support.apple.com/en-sa/guide/shortcuts-mac/apd455c82f02/mac) 查找和执行，调用前重新核对文件夹成员。需要交互的快捷指令可能要回到 Mac 处理。
 
 ## 开源许可
 
