@@ -18,6 +18,20 @@ extension Data {
     }
 }
 
+extension CaretProbe.Hit {
+    // Private capture pipe only. Never include sampled pixels in a record.
+    func record(at now: UInt64) -> Data {
+        var record = Data()
+        record.appendBE(UInt32(36))
+        record.appendBE(now)
+        record.append(2)
+        record.append(contentsOf: request.utf8)
+        record.appendBE(UInt16(x))
+        record.appendBE(UInt16(y))
+        return record
+    }
+}
+
 // Convert the AVCC sample to Annex B and repeat SPS/PPS with every IDR.
 func annexB(_ sample: CMSampleBuffer, key: Bool) throws -> Data {
     guard let format = sample.formatDescription, let block = sample.dataBuffer else {
@@ -62,6 +76,7 @@ final class Grabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
     private let slots = DispatchSemaphore(value: 2)
     private let writer = DispatchQueue(label: "DiveRelay.pipe", qos: .userInitiated)
     private var latest: CVPixelBuffer?
+    private var caret = CaretProbe()
     private var forceNext = true
     private var last: UInt64 = 0
     private var lastKey: UInt64 = 0
@@ -101,15 +116,27 @@ final class Grabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
         t.setEventHandler { [weak self] in
             guard let s = self, let pixel = s.latest else { return }
             let now = DispatchTime.now().uptimeNanoseconds
+            if let hit = s.caret.sample(pixel, at: now) {
+                // Use the same serial writer as video so records cannot interleave.
+                let packet = hit.record(at: now)
+                s.writer.async {
+                    do { try FileHandle.standardOutput.write(contentsOf: packet) }
+                    catch { exit(0) }
+                }
+            }
             if s.forceNext || now - s.last > 38_000_000 { s.encode(pixel, now) }
         }
         timer = t
         t.resume()
     }
     func requestKey() { queue.async { self.forceNext = true } }
+    func caretCommand(_ line: String) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        queue.async { self.caret.command(line, at: now) }
+    }
     func stop() {
         timer?.cancel()
-        queue.sync { latest = nil }
+        queue.sync { latest = nil; caret = CaretProbe() }
         VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
         VTCompressionSessionInvalidate(session)
     }
@@ -158,6 +185,7 @@ final class Grabber: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
     }
 }
 
+#if !CARET_TESTS
 @main
 struct Capture {
     static func main() async {
@@ -202,8 +230,10 @@ struct Capture {
         for try await line in FileHandle.standardInput.bytes.lines {
             if line == "quit" { break }
             if line == "key" { handler.requestKey(); continue }
+            if line.hasPrefix("caret") { handler.caretCommand(line); continue }
             let n = line.split(separator: " ").compactMap { Double($0) }
             guard n.count == 3, n.allSatisfy({$0.isFinite}) else { continue }
+            handler.caretCommand("caret-cancel")
             let zoom = max(1, min(4,n[2]))
             let side = 1/zoom
             let x = min(1-side,max(0,n[0]-side/2))
@@ -217,3 +247,4 @@ struct Capture {
         handler.stop()
     }
 }
+#endif

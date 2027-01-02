@@ -16,7 +16,7 @@ final class Decoder {
         void size(int width, int height);
         void frame();
         void requestKey();
-        void fail(String error);
+        void decodeFailure(String error);
     }
     private final Listener listener;
     private final HandlerThread thread = new HandlerThread("AVC", android.os.Process.THREAD_PRIORITY_DISPLAY);
@@ -84,7 +84,7 @@ final class Decoder {
                 handler.removeCallbacks(pump);
                 handler.postDelayed(pump,4);
             } catch (Exception err) {
-                listener.fail(tr("当前画质解码失败，请在 Mac 停止主机，将串流宽度改为 1280 后重新启动。"));
+                listener.decodeFailure(tr("当前画质解码失败，请在 Mac 停止主机，将串流宽度改为 1280 后重新启动。"));
             } finally {
                 pending.decrementAndGet();
                 if (!closed) ack.run();
@@ -96,11 +96,25 @@ final class Decoder {
         @Override public void run() {
             if (closed || codec==null) return;
             try { drain();handler.postDelayed(this,5); }
-            catch (IllegalStateException e) { listener.fail(tr("解码器已停止")); }
+            catch (IllegalStateException e) { listener.decodeFailure(tr("解码器已停止")); }
         }
     };
 
     private void recover() { needKey=true;listener.requestKey(); }
+
+    void resetIfStalled(VideoProgress video) {
+        handler.post(()->{
+            // A frame could have arrived while the reset waited on the codec thread.
+            if(closed || codec==null || !video.stalled(Link.now()))return;
+            handler.removeCallbacks(pump);
+            try {
+                codec.flush();
+                recover();
+            } catch (IllegalStateException e) {
+                listener.decodeFailure(tr("解码器已停止"));
+            }
+        });
+    }
 
     private void drain() {
         if (codec==null) return;

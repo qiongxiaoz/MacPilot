@@ -228,6 +228,43 @@ class DuplexTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(feed(current, 5))
         await self.wait_for(lambda: helper.returncode is not None)
 
+    async def test_slow_pongs_keep_only_the_duplex_session_until_fresh_audio(self):
+        desktop.enable_duplex(self.host, True)
+        self.send("down", press=1, duplex=True, voiceGrace=True)
+        await self.wait_for(lambda: self.audio.ready)
+        s = self.session
+        # Every reply is late for audio, but video and this press keep making
+        # progress for longer than a full viewer timeout.
+        for i in range(12):
+            self.now += .48
+            self.send("pong", press=1)
+            s.sequence += 1
+            self.socket.incoming.append(f"ack:{s.sequence}")
+            await s.listen()
+            current = s.voice.tick()
+            self.assertTrue(s.duplex_active)
+            self.assertTrue(s.voice.paused)
+            self.assertFalse(s.voice.feed(struct.pack(">III", 1, i, current) + bytes(960)))
+        self.send("pong", press=1)
+        self.assertFalse(s.voice.paused)
+        self.assertTrue(s.voice.feed(struct.pack(">III", 1, 12, current) + bytes(960)))
+        self.send("up", press=1)
+
+    async def test_expired_press_does_not_close_desktop_with_live_pongs(self):
+        desktop.enable_duplex(self.host, True)
+        self.send("down", press=1, duplex=True, voiceGrace=True)
+        await self.wait_for(lambda: self.audio.ready)
+        self.send("pong", press=1)
+        self.now += 4.8
+        self.send("pong", press=1)  # duplicate
+        self.session.voice.tick()
+        self.send("pong", press=0)  # alive, but no longer holding the press
+        self.now += .3
+        await self.assert_monitor_stops_audio()
+        self.assertFalse(self.session.timed_out)
+        self.send("pong", press=1)
+        self.assertFalse(self.session.voice.id)
+
     async def test_old_heartbeat_down_can_retry_but_a_released_press_cannot(self):
         self.now += .4
         self.send("down",press=1,voiceGrace=True)
@@ -274,19 +311,35 @@ class DuplexTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.session.duplex_active)
         self.send("up", press=1)
 
-    async def test_lost_voice_lease_before_monitor_forces_reconnect_not_mic_failure(self):
+    async def let_audio_task_observe_expiry_first(self, *, desktop_alive):
         desktop.enable_duplex(self.host, True)
         self.audio.script = ("import os, sys; os.write(1, b'READY\\n' + bytes(1920)); "
                              "sys.stdin.buffer.read(1); os.write(1, bytes(1920)); sys.stdin.buffer.read()")
         self.send("down", press=1, duplex=True, voiceGrace=True)
         await self.wait_for(lambda: self.audio.ready)
-        self.now += 5.1
+        self.now += 4.8
+        self.session.pong -= 5.1  # advance the viewer timeout alongside the voice clock
+        if desktop_alive:
+            self.session.voice.tick()
+            self.send("pong", press=0)
+        self.now += .3
         self.audio.spawned.stdin.write(b"x")
         await self.wait_for(lambda: not self.audio.task)
+
+    async def test_lost_voice_lease_before_monitor_forces_reconnect_not_mic_failure(self):
+        await self.let_audio_task_observe_expiry_first(desktop_alive=False)
         self.assertTrue(self.session.timed_out)
         self.assertTrue(self.session.finished.is_set())
         self.assertFalse(any(isinstance(e,dict) and e.get("state")=="unavailable"
                              for e in self.socket.events))
+
+    async def test_audio_task_observing_expiry_first_preserves_a_live_desktop(self):
+        await self.let_audio_task_observe_expiry_first(desktop_alive=True)
+        self.assertFalse(self.session.timed_out)
+        self.assertFalse(self.session.finished.is_set())
+        self.assertFalse(self.session.voice.id)
+        await self.session.outbox.join()
+        self.assertIn(dict(type="duplex", press=1, state="ended"), self.socket.events)
 
     async def test_revoked_while_paused_never_resumes_or_requests_reconnect(self):
         desktop.enable_duplex(self.host, True)
@@ -415,6 +468,19 @@ class DuplexTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.session.duplex_active)
         self.send("up", press=1)
         await self.wait_for(lambda: not self.audio.task)
+
+    async def test_isolated_return_timeout_keeps_responsive_desktop(self):
+        async def write_timeout(data):
+            self.send("pong", press=1)
+            raise TimeoutError
+
+        self.socket.send_bytes = write_timeout
+        desktop.enable_duplex(self.host, True)
+        self.send("down", press=1, duplex=True, voiceGrace=True)
+        await self.wait_for(lambda: not self.audio.task)
+        self.assertFalse(self.session.finished.is_set())
+        self.assertFalse(self.session.voice.id)
+        self.assertFalse(self.session.timed_out)
 
     async def test_blocked_return_writer_releases_audio_without_ending_desktop(self):
         async def stalled(data):

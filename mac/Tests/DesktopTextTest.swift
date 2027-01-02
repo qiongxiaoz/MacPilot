@@ -10,13 +10,16 @@ import Foundation
         }
         precondition(DesktopText.valid("请解释一下 👩‍💻"))
         precondition(DesktopText.valid(String(repeating: "😀", count: 256)))
-        let codexOnly = DesktopText.Scope(codex: true, otherApps: false)
-        let general = DesktopText.Scope(codex: false, otherApps: true)
+        let codexOnly = DesktopText.Scope.codexOnly
+        let general = DesktopText.Scope.general
+        precondition(codexOnly.permits("com.openai.codex") && general.permits("com.openai.codex"))
         precondition(!codexOnly.permits("com.apple.TextEdit"))
         precondition(general.permits("com.apple.TextEdit"))
-        for blocked in ["", "com.openai.codex", "com.apple.Terminal", "com.googlecode.iterm2",
-                        "com.mitchellh.ghostty", "com.apple.loginwindow"] {
-            precondition(!general.permits(blocked))
+        precondition(general.permits("com.tencent.xinWeChat") && !codexOnly.permits("com.tencent.xinWeChat"))
+        for blocked in ["", "com.apple.Terminal", "com.googlecode.iterm2",
+                        "com.mitchellh.ghostty", "com.apple.loginwindow", "com.apple.SecurityAgent",
+                        "com.apple.Passwords"] {
+            precondition(!general.permits(blocked) && !codexOnly.permits(blocked))
         }
 
         let window = AXUIElementCreateApplication(101)
@@ -35,6 +38,14 @@ import Foundation
             DesktopText.caret(in: values, window: window, bounds: display, at: point, otherApp: otherApp)
         }
         precondition(read(metadata) == 13 && read(metadata, at: inside) == 13)
+        // An editor can be writable without implementing replacement via AXSelectedText.
+        let ordinary = DesktopText.delivery(codex: false) { $0 == kAXValueAttribute }
+        precondition(ordinary == .unicode)
+        precondition(DesktopText.delivery(codex: false) { _ in true } == .selection)
+        precondition(DesktopText.delivery(codex: false) { _ in false } == nil)
+        precondition(DesktopText.delivery(codex: false) { $0 == kAXSelectedTextAttribute ? nil : true } == nil)
+        precondition(DesktopText.delivery(codex: true) { $0 == kAXValueAttribute } == nil)
+        precondition(DesktopText.delivery(codex: true) { _ in true } == .unicode)
         var native = metadata
         var absent = AXError.attributeUnsupported
         native[0] = kAXTextFieldRole as NSString
@@ -47,6 +58,14 @@ import Foundation
         precondition(read(native, otherApp: true) == 13)
         native[1] = kAXSecureTextFieldSubrole as NSString
         precondition(read(native, otherApp: true) == nil)
+        // A known control that fails verification (including a password
+        // field or a selection) must never be treated as a custom canvas.
+        precondition(!DesktopText.opaqueContainer(role: kAXTextFieldRole, subrole: kAXSecureTextFieldSubrole))
+        precondition(!DesktopText.opaqueContainer(role: kAXTextAreaRole, subrole: nil))
+        precondition(!DesktopText.opaqueContainer(role: kAXButtonRole, subrole: nil))
+        precondition(!DesktopText.opaqueContainer(role: kAXGroupRole, subrole: kAXSecureTextFieldSubrole))
+        precondition(DesktopText.opaqueContainer(role: kAXGroupRole, subrole: nil))
+        precondition(DesktopText.opaqueContainer(role: kAXWindowRole, subrole: kAXStandardWindowSubrole))
         var area = metadata
         area[1] = AXValueCreate(.axError, &absent)!
         area[2] = AXValueCreate(.axError, &absent)!
@@ -77,11 +96,139 @@ import Foundation
         reject(7, AXValueCreate(.cfRange, &range)!)
 
         let original = DesktopText.Focus(display: 3, pid: 42, window: window, field: field, caret: 13)
+        // A visual hint alone can never start typing. A deliberate manual
+        // request is still tied to the window that received the pointer tap.
+        let tapped = DesktopText.Window(display: 3, pid: 42, id: 8, frame: display)
+        var frontWindow = tapped
+        var opaque = true
+        var typed = [DesktopText.Key]()
+        let manual = DesktopText(resolve: { _, _ in
+            .init(window: window, focus: nil, opaque: opaque)
+        }, write: { _, _ in preconditionFailure() },
+           front: { _, _ in frontWindow },
+           post: { pid, key in
+               precondition(pid == 42)
+               typed.append(key)
+               return true
+           })
+        precondition(!manual.beginLive(tapped, at: inside, manual: false))
+        precondition(manual.beginLive(tapped, at: inside, manual: true) && manual.windowOnly)
+        manual.press(.text("你好"), on: 3) { precondition($0) }
+        manual.press(.text(" "), on: 3) { precondition($0) }
+        manual.press(.backspace, on: 3) { precondition($0) }
+        frontWindow = .init(display: 3, pid: 42, id: 9, frame: display)
+        manual.press(.text("wrong"), on: 3) { precondition(!$0) }
+        frontWindow = tapped
+        manual.press(.text("stale"), on: 3) { precondition(!$0) }
+        precondition(manual.beginLive(tapped, at: inside, manual: true))
+        opaque = false
+        manual.press(.text("protected"), on: 3) { precondition(!$0) }
+        precondition(!manual.beginLive(tapped, at: inside, manual: true))
+        precondition(typed == [.text("你好"), .text(" "), .backspace])
+        var currentCaret = 5
+        var ignore = false
+        var keyCount = 0
+        let direct = DesktopText(resolve: { id, _ in
+            .init(window: window, focus: .init(display: id, pid: 42, window: window,
+                                               field: field, caret: currentCaret))
+        }, write: { _, _ in preconditionFailure() }, front: { _, _ in tapped }, post: { _, key in
+            keyCount += 1
+            if !ignore {
+                if case let .text(value) = key { currentCaret += value.utf16.count }
+                else { currentCaret -= 1 }
+            }
+            return true
+        })
+        func apply(_ key: DesktopText.Key) async -> Bool {
+            await withCheckedContinuation { done in direct.press(key, on: 3) { done.resume(returning: $0) } }
+        }
+        precondition(direct.beginLive(tapped, at: inside, manual: false) && !direct.windowOnly)
+        let composed = await apply(.text("🙂中文"))
+        let erase = await apply(.backspace)
+        precondition(composed && erase && keyCount == 2 && currentCaret == 8)
+        currentCaret = 0
+        let moved = await apply(.text("other"))
+        precondition(!moved && keyCount == 2)
+        precondition(direct.beginLive(tapped, at: inside, manual: true))
+        ignore = true
+        let ignored = await apply(.text("ignored"))
+        let replay = await apply(.text("late"))
+        precondition(!ignored && !replay && keyCount == 3)
+        precondition(direct.beginLive(tapped, at: inside, manual: true))
+        let forbidden = await apply(.text("oops\n"))
+        precondition(!forbidden && keyCount == 3)
+        // Some applications report AXFocused on the tapped field but do not
+        // return it from the application's AXFocusedUIElement lookup.
+        var pointWrites = 0
+        var pointField = field
+        let hitEditor = DesktopText(resolve: { id, point in
+            guard point == inside else { return nil }
+            let focus = DesktopText.Focus(display: id, pid: 42, window: window, field: pointField,
+                                          caret: 13 + pointWrites, delivery: .unicode)
+            return .init(window: window, focus: focus)
+        }, write: { target, value in
+            precondition(target.field == field && value == "字")
+            pointWrites += 1
+            return true
+        })
+        precondition(hitEditor.remember(on: 3, at: inside))
+        let pointResult = await withCheckedContinuation { done in
+            hitEditor.insert("字", on: 3) { done.resume(returning: $0) }
+        }
+        precondition(pointResult && pointWrites == 1)
+        precondition(hitEditor.remember(on: 3, at: inside))
+        pointField = other
+        hitEditor.insert("字", on: 3) { precondition(!$0) }
+        precondition(pointWrites == 1)
+        // A posted click may reach the editor just after the phone's focus probe.
+        func delayedFocus(window nextWindow: AXUIElement, cancel: Bool = false, expired: Bool = false) async -> Bool {
+            var ready = false
+            let resolved = DesktopText.Focus(display: 3, pid: 42, window: nextWindow, field: field,
+                                             caret: 13, delivery: .unicode)
+            let editor = DesktopText(resolve: { id, point in
+                precondition(id == 3 && point == inside)
+                defer { ready = true }
+                return .init(window: ready ? nextWindow : window, focus: ready ? resolved : nil)
+            }, write: { _, _ in preconditionFailure("Focus probes may not type") })
+            defer { editor.clear() }
+            return await withCheckedContinuation { done in
+                let deadline = ProcessInfo.processInfo.systemUptime + (expired ? -1 : 0.8)
+                editor.rememberTap(on: 3, at: inside, until: deadline) {
+                    done.resume(returning: $0)
+                }
+                if cancel { editor.clear() }
+            }
+        }
+        let settled = await delayedFocus(window: window)
+        let switched = await delayedFocus(window: other)
+        let cancelled = await delayedFocus(window: window, cancel: true)
+        let expired = await delayedFocus(window: window, expired: true)
+        precondition(settled && !switched && !cancelled && !expired)
+
+        var compatible = original
+        compatible.delivery = .unicode
+        var delivered = false
+        let unicodeEditor = DesktopText(resolve: { _, _ in
+            let position = delivered ? 15 : 13
+            let focus = DesktopText.Focus(display: 3, pid: 42, window: window, field: field,
+                                          caret: position, delivery: .unicode)
+            return .init(window: window, focus: focus)
+        }, write: { focus, text in
+            precondition(!delivered && focus == compatible && text == "草稿")
+            delivered = true
+            return true
+        })
+        precondition(unicodeEditor.remember(on: 3, at: inside))
+        let confirmed = await withCheckedContinuation { done in
+            unicodeEditor.insert("草稿", on: 3) { done.resume(returning: $0) }
+        }
+        precondition(confirmed && delivered)
+        unicodeEditor.insert("草稿", on: 3) { precondition(!$0) }
         var current: DesktopText.Focus? = original
         var writes = [String]()
         let target = DesktopText(resolve: { id, point in
             precondition(id == 3 && (point == nil || point == inside))
-            return current
+            return current.map { .init(window: $0.window, focus: $0) }
         }, write: { focus, text in
             precondition(focus == original)
             writes.append(text)
@@ -98,7 +245,8 @@ import Foundation
             .init(display: 3, pid: 70, window: window, field: field, caret: 13),
             .init(display: 3, pid: 42, window: other, field: field, caret: 13),
             .init(display: 3, pid: 42, window: window, field: other, caret: 13),
-            .init(display: 3, pid: 42, window: window, field: field, caret: 14)
+            .init(display: 3, pid: 42, window: window, field: field, caret: 14),
+            .init(display: 3, pid: 42, window: window, field: field, caret: 13, delivery: .unicode)
         ]
         for change in changes {
             precondition(target.remember(on: 3, at: inside))

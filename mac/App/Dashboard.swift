@@ -514,14 +514,10 @@ struct Dashboard:View {
         Toggle(tr("主机启动时打开 Skydive"),isOn:$model.launchSky)
         Toggle(tr("允许已配对手机打开 Skydive 和发送语音快捷键"),isOn:$model.allowActions)
         Toggle(tr("允许已配对手机操控鼠标（需要辅助功能）"),isOn:$model.allowClicks)
-        Toggle(tr("允许已配对手机向 Codex 输入文字"),isOn:$model.allowDesktopText)
+        Toggle(tr("允许远程键盘输入"),isOn:$model.allowRemoteKeyboard)
             .disabled(!model.allowClicks)
-        Toggle(tr("允许已配对手机向其他应用输入文字"),isOn:$model.allowOtherText)
-            .disabled(!model.allowClicks)
-        if model.allowDesktopText || model.allowOtherText {
-            Text(tr("仅向当前可验证的输入框填入单行文字，需手动发送。请勿输入敏感信息。语音期间暂停，退出 MacPilot 后关闭。"))
-                .font(.caption).foregroundStyle(secondary).fixedSize(horizontal:false,vertical:true)
-        }
+        Text(tr("允许所有已配对手机在普通输入框直接打字。手动点「远程键盘」时，部分应用只能确认窗口，可能误填到同一窗口的其他位置。请先确认光标，勿输入密码。语音期间暂停，重启后保留设置。关闭鼠标操控会同时关闭键盘。"))
+            .font(.caption).foregroundStyle(secondary).fixedSize(horizontal:false,vertical:true)
         Toggle(tr("允许已配对手机切换桌面和全屏应用"),isOn:$model.allowSpaces)
         if model.allowSpaces {
             Text(tr("在手机全景画面上单指左右滑动。需要辅助功能和 Mac 默认的 Control + 左右方向键。"))

@@ -35,6 +35,23 @@ def physical_addresses(interface=None):
     return result
 
 
+class _ControlInbox(asyncio.Queue):
+    """Make room for small ordered bursts within the old 32-frame byte budget."""
+
+    def __init__(self):
+        super().__init__(96)
+        self.pending = 0
+
+    def _put(self, message):
+        super()._put(message)
+        self.pending += len(message or b"")
+
+    def _get(self):
+        message = super()._get()
+        self.pending -= len(message or b"")
+        return message
+
+
 class Peer:
     def __init__(self, stun, interface=None):
         if interface and (sys.platform != 'darwin' or not re.fullmatch('en[0-9]+', interface)):
@@ -48,16 +65,28 @@ class Peer:
         self.control = self.pc.createDataChannel("control", negotiated=True, id=0)
         self.probe = self.pc.createDataChannel("probe", negotiated=True, id=2,
                                                 ordered=False, maxRetransmits=0)
-        self.messages = asyncio.Queue(32)
+        # A retransmission can unblock a burst of 10 ms mic frames, input and
+        # heartbeats before the event loop can run the formal reader again.
+        self.messages = _ControlInbox()
         self.data = asyncio.Queue(2048)
+        self.formal = False
+
         def receive(msg, q):
+            if q is self.messages:
+                if not self.formal and q.qsize() >= 32:
+                    return
+                if self.control.readyState in ("closing", "closed"):
+                    return
+                if q.full() or (self.formal and q.pending + len(msg) > 32 * 12288):
+                    # An ordered fragment cannot be discarded in isolation. Stop
+                    # before dispatching any queued input from the failed path.
+                    self.control.close()
+                    while not q.empty():
+                        q.get_nowait()
+                    q.put_nowait(None)
+                    return
             if not q.full():
                 q.put_nowait(msg)
-            elif q is self.messages and getattr(self, "formal", False):
-                # Silently dropping a reliable fragment can corrupt an application message.
-                self.control.close()
-                q.get_nowait()
-                q.put_nowait(None)
 
         for channel, q in [(self.control, self.messages), (self.probe, self.data)]:
             channel.on('message', lambda msg, q=q: receive(msg, q))

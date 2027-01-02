@@ -79,7 +79,8 @@ final class Online {
                 try (OutputStream out = conn.getOutputStream()) { out.write(data); }
                 int status = conn.getResponseCode();
                 if (status==204 && (box!=null || op.equals("discover"))) return null;
-                if (status==409) throw new java.net.ProtocolException("lease expired");
+                // A retired or claimed round needs fresh discovery, not a retry of this envelope.
+                if (status==409) throw new Offline();
                 if (status==200 && box==null) {
                     try (InputStream in = conn.getInputStream()) {
                         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -99,7 +100,7 @@ final class Online {
                 }
                 if (status!=204 && status!=429 && status<500)
                     throw new SecurityException();
-            } catch (javax.net.ssl.SSLException | java.net.ProtocolException error) {
+            } catch (Offline | javax.net.ssl.SSLException | java.net.ProtocolException error) {
                 throw error;
             } catch (IOException transientFailure) {
                 // Retry this exact envelope if the response was lost.

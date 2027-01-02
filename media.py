@@ -5,6 +5,7 @@ import sys
 import logging
 import math
 from pathlib import Path
+import re
 import struct
 import threading
 import time
@@ -16,7 +17,8 @@ HZ = 48_000
 VIEW_TIMEOUT = 5.0  # Seconds without a new heartbeat. Control/audio still expire at 350 ms.
 FRAME = 480  # 10 ms of mono, signed little-endian PCM
 AUDIO = struct.Struct("!III")  # press, sequence, last server beacon
-VIDEO = struct.Struct("!IQB")  # payload length, mach uptime ns, IDR flag
+VIDEO = struct.Struct("!IQB")  # payload length, mach uptime ns, type (0 P, 1 IDR, 2 local caret)
+CARET = struct.Struct("!32sHH")
 BH = "BlackHole 2ch"
 
 
@@ -39,6 +41,7 @@ class Screen:
         self.first_ns = None
         self.last_key = 0.0
         self.frames = 0
+        self.on_caret = None
         self.rect = (0.5, 0.5, 1.0)
         self.lock = asyncio.Lock()
 
@@ -52,11 +55,19 @@ class Screen:
                 self.command(" ".join(map(str, self.rect)))
             reader = self.process.stdout
         try:
-            header = await asyncio.wait_for(reader.readexactly(VIDEO.size), 6)
-            length, ns, key = VIDEO.unpack(header)
-            if not 0 < length < 12_000_000:
-                raise ValueError("invalid capture frame")
-            data = await asyncio.wait_for(reader.readexactly(length), 2)
+            while True:
+                header = await asyncio.wait_for(reader.readexactly(VIDEO.size), 6)
+                length, ns, key = VIDEO.unpack(header)
+                if (not 0 < length < 12_000_000 or key not in (0, 1, 2)
+                        or (key == 2 and length != CARET.size)):
+                    raise ValueError("invalid capture frame")
+                data = await asyncio.wait_for(reader.readexactly(length), 2)
+                if key != 2:
+                    break
+                # Local metadata must never enter the network or advance video timing.
+                request, _, _ = CARET.unpack(data)
+                if self.on_caret and re.fullmatch(rb"[0-9a-f]{32}", request):
+                    self.on_caret(request.decode("ascii"))
         except (ValueError, asyncio.IncompleteReadError, TimeoutError):
             logging.error("Screen stream ended")
             self.live = False
@@ -191,16 +202,23 @@ class Voice:
 
     def keep(self, press, beacon):
         now = self.clock()
-        if not self.fresh(beacon) or beacon <= self.ack_beacon:
+        if not self.recent(beacon) or beacon <= self.ack_beacon or beacon < self.audio_floor:
             return
         if not self.id or type(press) is not int or self.id != press or now >= self.expires:
+            return
+        # The session accepts only increasing pong sequences. A slow reply can
+        # retain this press, never renew audio or confirm a capture probe.
+        if self.recoverable:
+            self.expires = now + VIEW_TIMEOUT
+        if not self.fresh(beacon):
             return
         self.ack_beacon = beacon
         if now >= self.deadline:
             self.flush_audio()
             self.audio_floor = beacon
         self.deadline = now + .45
-        self.expires = now + VIEW_TIMEOUT if self.recoverable else self.deadline
+        if not self.recoverable:
+            self.expires = self.deadline
 
     def feed(self, packet):
         if not isinstance(packet,bytes) or len(packet) != AUDIO.size + FRAME*2:

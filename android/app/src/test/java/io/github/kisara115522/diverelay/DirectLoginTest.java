@@ -18,6 +18,18 @@ public final class DirectLoginTest {
         return gate;
     }
     public static void main(String[] args) {
+        var hd=signed();
+        assert !hd.relocked(4001);
+        assert !hd.recoverDesktop(4002);
+        hd.status(1,true,false);
+        assert !hd.recoverDesktop(1006);
+        assert hd.status(2,false,false)==HANDOFF;
+        assert hd.recoverDesktop(4002) && hd.recoverDesktop(1006);
+        assert hd.relocked(4001) && !hd.relocked(1008);
+        assert !hd.retryDiscovery(new java.net.SocketTimeoutException());
+        for (int terminal : new int[]{1000,1002,1008,4001}) assert !hd.recoverDesktop(terminal);
+        hd.close();
+        assert !hd.recoverDesktop(4002);
         // The ordinary websocket factory must never send login traffic over a LAN fallback.
         assert !ResumeRoute.path("/screen-login");
         assert ResumeRoute.login(true,true,"cellular")==ResumeRoute.DIRECT;

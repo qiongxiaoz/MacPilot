@@ -59,6 +59,11 @@ final class DirectLoginState {
         return Event.STATUS;
     }
     boolean interactive(){return phase==Phase.VIEWER;}
+    // After handoff we may re-check /stream. Never retry a login or reuse a proof.
+    boolean recoverDesktop(int closeCode){
+        return phase==Phase.HD && ResumeRoute.recoverClose(closeCode,true);
+    }
+    boolean relocked(int closeCode){return phase==Phase.HD && closeCode==4001;}
     // The phone has signed a fresh challenge and the paired Mac has accepted
     // the proof for this locked session. Never unlock the vault on discovery.
     void beginMemory(){

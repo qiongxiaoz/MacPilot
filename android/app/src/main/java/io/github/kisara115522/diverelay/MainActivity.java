@@ -95,7 +95,7 @@ public final class MainActivity extends Activity {
 
     private final Runnable retry=()->{
         if(!foreground || live || connecting || link!=null || !recovery.pending())return;
-        if(!samePair() || lockNotice || desktop!=null){
+        if(!samePair() || lockNotice || (desktop!=null && !desktop.directPlaying())){
             leavePlayer(tr("已取消重连"));
             return;
         }
@@ -159,13 +159,16 @@ public final class MainActivity extends Activity {
         if(stalled.getParent() instanceof ViewGroup parent)parent.removeView(stalled);
         stalled=null;
     }
-    private void showStall(){
+    private void showStall(boolean videoOnly){
         clearStall();
         if(!foreground || link==null || recovery.pending())return;
-        android.app.Dialog dialog=pilot!=null ? pilot.dialog : desktopText.dialog;
+        cancelPointer();
+        // The keyboard dialog is a narrow bottom sheet. Keep the notice on the desktop above it.
+        android.app.Dialog dialog=pilot!=null ? pilot.dialog : null;
         ViewGroup host=dialog==null ? root : dialog.findViewById(android.R.id.content);
         if(host==null)return;
-        stalled=button(tr("连接中断，正在等待 Mac 响应")+" · "+tr("断开"),false,v->{
+        String notice=videoOnly?tr("画面暂停，正在恢复"):tr("连接中断，正在等待 Mac 响应");
+        stalled=button(notice+" · "+tr("断开"),false,v->{
             dismissPilot();
             disconnect(tr("已断开"));
         });
@@ -539,6 +542,29 @@ public final class MainActivity extends Activity {
                     }
                     cancelRetry();checkOnce=true;
                     connect(null);
+                }
+                public void interrupted(boolean relocked){
+                    // Only the authenticated, read-only keepalive can reach here.
+                    // Never recreate a login dialog or send credentials on a retry.
+                    if(desktop==null)return;
+                    if(relocked){
+                        // The keepalive can report a new lock before the video channel.
+                        lockNotice=true;
+                        checkOnce=loginRequested=false;
+                        screenSharing=tailnet=null;
+                        leavePlayer("");
+                        return;
+                    }
+                    if(!foreground || !samePair() || !(desktop.directPlaying() || desktop.checking())){
+                        endLogin();
+                        ended(tr("已取消重连"));
+                        return;
+                    }
+                    android.util.Log.i("MacPilotLink","retry=login_keepalive_lost");
+                    endLogin();
+                    checkOnce=lockNotice=loginRequested=false;
+                    if(link!=null)link.retryTransport(tr("连接超时，请确认 Mac 在线"));
+                    // If the video error won the race it already scheduled a retry.
                 }
                 public void ended(String reason){
                     desktop=null;verifiedOrigin=verifiedPeer=null;cancelRetry();
@@ -1042,7 +1068,7 @@ public final class MainActivity extends Activity {
         });
         touchMode.setTag("desktop:touchMode");
         styleTouchMode();
-        keyboard=button(tr("键盘"),false,v->desktopText.manual());
+        keyboard=button(tr("远程键盘"),false,v->desktopText.manual());
         keyboard.setTag("desktop:keyboard");
         PlayerChrome.button(keyboard,"",false);
         for(TextView button:new TextView[]{touchMode,keyboard}){
@@ -1100,8 +1126,8 @@ public final class MainActivity extends Activity {
         public void size(int w,int h){
             post(()->{width=w;height=h;layoutVideo();});
         }
-        public void paused(boolean paused){post(()->{
-            if(paused)showStall();else clearStall();
+        public void paused(boolean paused,boolean videoOnly){post(()->{
+            if(paused)showStall(videoOnly);else clearStall();
         });}
         public void audioPaused(int press,boolean paused){post(()->{
             if(!live || heldPress!=press || press==0)return;
@@ -1116,6 +1142,12 @@ public final class MainActivity extends Activity {
             if(rejected){
                 cancelRetry();verifiedOrigin=null;lockNotice=false;
             }
+            if(desktop!=null && desktop.checking() && desktop.direct && !rejected
+                    && foreground && samePair() && lost!=null && lost.mayRecover()){
+                // Network loss between the authenticated unlock and the first HD frame.
+                endLogin();
+                checkOnce=lockNotice=loginRequested=false;
+            }
             if(desktop!=null && desktop.checking()){
                 dismissPilot();
                 cancelRetry();endLogin();
@@ -1125,9 +1157,12 @@ public final class MainActivity extends Activity {
             }
             boolean paired=!rejected && !lockNotice && !checkOnce && samePair();
             boolean interrupted=paired && foreground && (live || offline!=null);
-            boolean retryable=paired && desktop==null && lost!=null && (backgroundPause || lost.mayRecover());
+            // A healthy sharing socket prevents macOS from re-locking while
+            // /stream is replaced. It is never used to authorize the new stream.
+            boolean retryable=paired && (desktop==null || desktop.directPlaying())
+                    && lost!=null && (backgroundPause || lost.mayRecover());
             backgroundPause=false;
-            if(desktop!=null)endLogin();
+            if(desktop!=null && !retryable)endLogin();
             if(retryable){
                 if(live && heldPress!=0){
                     boolean granted=foreground && hasWindowFocus() && !duplexFocusPaused && liveMic
@@ -1159,8 +1194,8 @@ public final class MainActivity extends Activity {
             // A reply to an earlier pinch must not overwrite the queued final zoom.
             if(!ui.hasCallbacks(finalView) && Link.now()-lastView>60){x=cx;y=cy;z=zoom;}
         });}
-        public void desktopText(int id,boolean ok,String token){
-            post(()->desktopText.response(id,ok,token));
+        public void desktopText(Link.TextReply reply){
+            post(()->desktopText.response(reply));
         }
         public void pilot(org.json.JSONObject result){
             post(()->{if(pilot!=null)pilot.receive(result);});
@@ -1198,7 +1233,7 @@ public final class MainActivity extends Activity {
                 audio=mode;
                 if(!live)return;
                 boolean enabled=!mode.equals("off");
-                if(controlling && (link==null || !link.canPoint()))setControl(false);
+                if(controlling && (link==null || !link.pointerAuthorized()))setControl(false);
                 desktopText.refresh();
                 boolean hasMenu=link!=null && link.canControl();
                 status.setText(hasMenu ? "Skydive" : mode.equals("meter")?tr("仅测音"):enabled?tr("已连接"):tr("仅观看"));
@@ -1288,7 +1323,8 @@ public final class MainActivity extends Activity {
         // Re-check local consent and host capabilities; never request a permission on recovery.
         DesktopRecovery.Voice voice=recovery.takeVoice(samePair() && foreground && hasWindowFocus()
                 && live && link!=null && link.hasFrame() && !audio.equals("off") && !audio.equals("meter")
-                && heldPress==0 && pilot==null && codex==null && desktop==null && voicePicker==null
+                && heldPress==0 && pilot==null && codex==null && (desktop==null || desktop.directPlaying())
+                && voicePicker==null
                 && !desktopText.open() && !controlling && !duplexFocusPaused
                 && checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED);
         if(voice==DesktopRecovery.Voice.OFF)return;
@@ -1673,7 +1709,7 @@ public final class MainActivity extends Activity {
         else ui.postDelayed(finalView,115);
     }
     private void handleSpaceSwipe(MotionEvent e) {
-        if(controlling || voiceBlocksInput() || z!=1 || surface==null || link==null
+        if(controlling || voiceBlocksInput() || z!=1 || surface==null || link==null || !link.currentFrame()
                 || !foreground || !hasWindowFocus() || e.getPointerCount()!=1) {
             spaceSwipe.cancel();
             return;
@@ -1798,6 +1834,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onStop(){
+        desktopText.close();
         closeCodex();
         dismissPilot();
         foreground=false;loginReturn.background();verifiedOrigin=verifiedPeer=null;

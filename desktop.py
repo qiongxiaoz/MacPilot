@@ -175,7 +175,10 @@ async def commands(host, pin, actions, pilot):
                     continue
                 if answer.get("desktopText") is True:
                     if host.session and host.session.desktop_text:
-                        host.session.desktop_text.finish(answer.get("request"), answer.get("ok"))
+                        host.session.desktop_text.finish(answer.get("request"), answer.get("ok"),
+                                                         hint=answer.get("hint", False),
+                                                         live=answer.get("live", False),
+                                                         window=answer.get("window", False))
                     continue
                 if "codexProjects" in answer:
                     set_codex_projects(host, answer["codexProjects"])

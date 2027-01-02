@@ -134,6 +134,7 @@ final class PointerOverlay extends View {
             return;
         }
         if(!app.controlling)return;
+        if(app.link==null || !app.link.canPoint()){cancel();return;}
         long now=SystemClock.uptimeMillis();
         if(now-e.getEventTime()>300){cancel();return;}
         double px=image.visibleX(e.getX()),py=image.visibleY(e.getY());

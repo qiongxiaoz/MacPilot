@@ -28,10 +28,10 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         void locked(Boolean sharing,Boolean tailnet,String verified,String peer,boolean direct);
         void rect(double x,double y,double zoom);
         void audioError(int press);
-        default void paused(boolean paused) {}
+        default void paused(boolean paused,boolean videoOnly) {}
         default void audioPaused(int press,boolean paused) {}
         default void duplexState(int press,String state) {}
-        default void desktopText(int id,boolean ok,String token) {}
+        default void desktopText(TextReply reply) {}
         void pilot(JSONObject result);
         void skyMessage(String message,boolean ok);
     }
@@ -42,13 +42,14 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private final UI ui;
     private final ScheduledExecutorService timer=Executors.newSingleThreadScheduledExecutor();
     private final AtomicInteger frames=new AtomicInteger();
+    private final VideoProgress video=new VideoProgress();
     private final Decoder decoder;
     private volatile WebSocket socket;
     private volatile int beacon;
     private final TalkPress talk=new TalkPress();
     private static final ByteString AUDIO_MARKER=ByteString.of(new byte[4]);
     private volatile boolean duplexEnabled;
-    private volatile boolean textEnabled;
+    private volatile boolean textEnabled,liveTyping;
     private int textSeq;
     private VoiceReplyStream desktopOutput;
     private volatile boolean closed;
@@ -60,9 +61,10 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private final Pairing pairing;
     private boolean challenged,ready,tls,opened;
     private volatile boolean recover;
-    private boolean voiceGrace,networkNotice,audioNotice,videoPaused;
+    private boolean voiceGrace,networkNotice,videoNotice,audioNotice;
+    private volatile boolean videoPaused;
     private volatile boolean videoReady;
-    boolean videoConfirmed(){return videoReady && hasFrame();}
+    boolean videoConfirmed(){return videoReady && currentFrame();}
     private TalkPress.Resume resumeMic;
     boolean mayRecover(){return recover;}
     synchronized boolean mayResumeMic(int press){return resumeMic!=null && resumeMic.press()==press;}
@@ -71,20 +73,36 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     String route(){return socket instanceof MacSockets s ? s.label() : "";}
     private volatile boolean control,clicks,pointerEnabled,scrollEnabled;
     boolean hasFrame(){return first==0 && !closed;}
-    boolean canClick(){return clicks && hasFrame();}
+    boolean currentFrame(){return hasFrame() && !videoPaused && !video.stalled(now()) && now()-last<1000;}
+    // Keep an existing editor through a short stall, but gate every delivery on fresh video.
+    boolean pointerAuthorized(){return clicks && pointerEnabled && hasFrame();}
+    boolean canClick(){return clicks && currentFrame();}
     boolean canPoint(){return canClick() && pointerEnabled;}
     boolean canScroll(){return canPoint() && scrollEnabled;}
     boolean canDuplex(){return hasFrame() && decoder!=null && duplexEnabled;}
-    boolean canType(){return canPoint() && decoder!=null && textEnabled && talk.id()==0;}
+    boolean canType(){return pointerAuthorized() && decoder!=null && textEnabled && talk.id()==0;}
 
-    synchronized int desktopText(boolean auto,String token,String text){
-        if(!canType() || dragging || beacon==0 || now()-last>300 || now()-viewChanged<330
-                || socket.queueSize()>4096 || textSeq==Integer.MAX_VALUE)return 0;
+    record TextReply(int id,boolean ok,String token,boolean live,boolean window,boolean hint){}
+    boolean liveTyping(){return liveTyping;}
+    int focusText(boolean auto){return desktopText("focus",auto,null,null);}
+    int editText(String action,String token,String text){return desktopText(action,false,token,text);}
+    private synchronized int desktopText(String action,boolean auto,String token,String text){
+        if(closed || beacon==0 || textSeq==Integer.MAX_VALUE)return 0;
+        if(!"end".equals(action) && (!canType() || !currentFrame() || dragging || now()-last>300 ||
+                now()-viewChanged<330 || socket.queueSize()>4096))return 0;
         try {
             JSONObject msg=new JSONObject().put("type","desktopText").put("id",++textSeq)
-                .put("beacon",beacon).put("action",text==null?"focus":"insert");
-            if(text==null)msg.put("auto",auto).put("general",true);
-            else msg.put("token",token).put("text",text);
+                .put("beacon",beacon).put("action",action);
+            if("focus".equals(action)){
+                msg.put("auto",auto).put("general",true);
+                if(liveTyping){
+                    msg.put("live",true);
+                    if(auto)msg.put("visual",true);
+                }
+            }else{
+                msg.put("token",token);
+                if(text!=null)msg.put("text",text);
+            }
             return socket.send(msg.toString())?textSeq:0;
         } catch(org.json.JSONException invalid){return 0;}
     }
@@ -94,7 +112,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     // A null result means it was queued. The host rechecks authorization at delivery.
     synchronized String switchSpace(SpaceSwipe.Target target) {
         long time=now();
-        if(!hasFrame() || decoder==null || beacon==0 || talk.blocksPointer() || dragging
+        if(!currentFrame() || decoder==null || beacon==0 || talk.blocksPointer() || dragging
                 || time-last>300 || time-viewChanged<330 || time-lastSpace<550 || socket.queueSize()>4096)
             return tr("请等画面稳定后再滑动。");
         if(!spaceSupport)return tr("切换桌面需要将 Mac 主机更新到 0.6.3 或更高版本。");
@@ -143,7 +161,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private int pilotSeq;
     private volatile boolean toolReady;
     int pilot(String action, String value) {
-        if (closed || (!hasFrame() && !toolReady) || beacon == 0 || now() - last > 1400) return 0;
+        if (closed || (!currentFrame() && !toolReady) || beacon == 0 || now() - last > 1400) return 0;
         try {
             JSONObject msg = new JSONObject().put("type","pilot").put("seq",++pilotSeq)
                     .put("beacon",beacon).put("action",action);
@@ -153,7 +171,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     }
 
     private volatile long busyUntil=0;
-    boolean canControl() { return control && first==0 && !closed; }
+    boolean canControl() { return control && currentFrame(); }
     void skydive(String action) {
         if(!canControl() || now()-last>300 || now()<busyUntil) {
             ui.skyMessage(tr("请等待连接就绪或上一条操作完成"),false);return;
@@ -176,8 +194,17 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private synchronized void watch(){
         if(closed)return;
         long time=now(),gap=time-last;
-        if(gap>300)cancelDrag();
+        if(gap>300 || videoPaused || video.stalled(time))cancelDrag();
         if(timedOut(time))return;
+        switch(video.check(time)){
+            case KEY -> requestKey();
+            case RESET -> decoder.resetIfStalled(video);
+            case RECONNECT -> {
+                android.util.Log.i("MacPilotLink","retry=video_stalled");
+                retryTransport(tr("画面未更新，正在重新连接"));
+                return;
+            }
+        }
         if(talk.expired(time,last))interruptTalk(talk.id());
         talk.silence(time,last);
         if(talk.recorderStalled(time))interruptTalk(talk.id());
@@ -186,13 +213,19 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     private boolean timedOut(long time){
         boolean direct=socket instanceof MacSockets s && s.direct();
         if(time-last<ResumeRoute.timeout(direct,opened,beacon!=0))return false;
-        recover=true;
-        fail(tr("连接超时，请确认 Mac 在线"));
+        android.util.Log.i("MacPilotLink",beacon!=0?"retry=heartbeat_timeout":"retry=setup_timeout");
+        retryTransport(tr("连接超时，请确认 Mac 在线"));
         return true;
     }
     private void updatePause(long time){
-        boolean network=videoPaused || (beacon!=0 && time-last>=1000);
-        if(network!=networkNotice)ui.paused(networkNotice=network);
+        boolean missingTick=beacon!=0 && time-last>=1000;
+        boolean stalled=videoPaused || video.stalled(time) || missingTick;
+        boolean videoOnly=stalled && !missingTick;
+        if(stalled!=networkNotice || videoOnly!=videoNotice){
+            networkNotice=stalled;
+            videoNotice=videoOnly;
+            ui.paused(stalled,videoOnly);
+        }
         boolean audio=talk.showPause(time);
         if(audio!=audioNotice)ui.audioPaused(talk.id(),audioNotice=audio);
         if(talk.paused() && desktopOutput!=null)desktopOutput.clear();
@@ -276,6 +309,7 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                         pointerEnabled=j.optBoolean("pointer",false);
                         scrollEnabled=Boolean.TRUE.equals(j.opt("scroll"));
                         textEnabled=Boolean.TRUE.equals(j.opt("desktopText"));
+                        liveTyping=textEnabled && Boolean.TRUE.equals(j.opt("desktopLive"));
                         spaceSupport=j.has("spaces");
                         spacesEnabled=j.optBoolean("spaces",false);
                         if(!clicks || !pointerEnabled)cancelDrag();
@@ -290,11 +324,21 @@ final class Link extends WebSocketListener implements Decoder.Listener {
                         fps=(int)Math.round(frames.getAndSet(0)*1000.0/(last-fpsTime));
                         fpsTime=last;
                     }
-                    if (first>0 && last-first>10000) { fail(tr("未收到可解码画面，请检查 Mac 录屏权限"));return; }
+                    if (first>0 && last-first>10000) {
+                        android.util.Log.i("MacPilotLink","retry=first_frame_timeout");
+                        retryTransport(tr("未收到可解码画面，请检查 Mac 录屏权限"));
+                        return;
+                    }
                     ui.status(mode,fps,j.optInt("peak"),j.optInt("press")!=0);
                     break;
                 case "desktopText":
-                    ui.desktopText(j.optInt("id"),Boolean.TRUE.equals(j.opt("ok")),j.optString("token",""));
+                    boolean keyboard=Boolean.TRUE.equals(j.opt("live"));
+                    boolean hint=Boolean.TRUE.equals(j.opt("hint"));
+                    boolean valid=!hint && (keyboard ? j.opt("window") instanceof Boolean :
+                        !j.has("window") && !j.has("live"));
+                    ui.desktopText(new TextReply(j.optInt("id"),valid && Boolean.TRUE.equals(j.opt("ok")),
+                        j.opt("token") instanceof String token?token:"",keyboard,Boolean.TRUE.equals(j.opt("window")),
+                        hint && Boolean.FALSE.equals(j.opt("ok")) && !j.has("token")));
                     break;
                 case "pilot": ui.pilot(j); break;
                 case "skydive":
@@ -358,11 +402,13 @@ final class Link extends WebSocketListener implements Decoder.Listener {
     }
     @Override public void size(int w,int h) {ui.size(w,h);}
     @Override public void frame() {
+        if(closed)return;
+        video.rendered(now());
         if (first!=0) {first=0;ui.firstFrame();}
         frames.incrementAndGet();
     }
-    @Override public void requestKey() {
-        if (now()-lastKey>280) {lastKey=now();socket.send("{\"type\":\"key\"}");}
+    @Override public synchronized void requestKey() {
+        if (!closed && now()-lastKey>280) {lastKey=now();socket.send("{\"type\":\"key\"}");}
     }
     synchronized void view(double x,double y,double zoom) {
         cancelDrag();
@@ -520,7 +566,19 @@ final class Link extends WebSocketListener implements Decoder.Listener {
         closeTransport();
         ui.locked(sharing,tailnet,verified ? pairing.origin : null,peer,direct);
     }
-    @Override public void fail(String reason) {fail(reason,false);}
+    @Override public synchronized void decodeFailure(String reason) {
+        // Unsupported codecs at startup still need an actionable error.
+        if(hasFrame()){
+            android.util.Log.i("MacPilotLink","retry=decoder_stopped");
+            retryTransport(reason);
+        }else fail(reason);
+    }
+    void fail(String reason) {fail(reason,false);}
+    synchronized void retryTransport(String reason) {
+        if(closed)return;
+        recover=true;
+        fail(reason,false);
+    }
     private synchronized void fail(String reason,boolean rejected) {
         if (closed) return;
         if(recover && !rejected)resumeMic=talk.snapshot();

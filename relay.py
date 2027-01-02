@@ -117,7 +117,7 @@ class Session:
             self.last_motion = now
         self.last_pointer_beacon = beacon
         if action == "click" and self.desktop_text:
-            self.desktop_text.click_until = now + .8
+            self.desktop_text.clicked(now, (x, y))
         cx, cy, zoom = self.video.rect
         point = (cx + (x - .5)/zoom, cy + (y - .5)/zoom)
         if action in ("down", "drag"):
@@ -237,10 +237,10 @@ class Session:
         elif kind == "key" and time.monotonic()-self.video.last_key > .25:
             self.video.command("key")
 
-    def voice_timed_out(self):
-        return bool(self.voice.id and self.voice.recoverable and (
-            self.voice.clock() >= self.voice.expires or
-            (self.duplex and self.duplex.press and time.monotonic()-self.last_ack >= VIEW_TIMEOUT)))
+    def viewer_timed_out(self):
+        # A microphone lease can expire while the viewer is still responding.
+        now = time.monotonic()
+        return now - self.pong >= VIEW_TIMEOUT or self.video_gap(now) >= VIEW_TIMEOUT
 
     def timeout(self):
         self.timed_out = True
@@ -252,8 +252,7 @@ class Session:
                 now = time.monotonic()
                 if self.lock_check and self.lock_check():
                     break
-                video_gap = self.video_gap(now)
-                if now-self.pong >= VIEW_TIMEOUT or video_gap >= VIEW_TIMEOUT or self.voice_timed_out():
+                if self.viewer_timed_out():
                     self.timed_out = True
                     break
                 self.expire_drag(now)
@@ -262,12 +261,13 @@ class Session:
                 b = self.voice.tick()
                 if self.duplex and self.duplex.press and not self.duplex.live():
                     self.duplex.stop()
+                text_enabled = bool(self.desktop_text and self.desktop_text.tick())
                 self.send(type="tick",beacon=b,mode=("blackhole" if self.voice.mode=="mobile" else self.voice.mode),press=self.voice.id,
-                          videoPaused=video_gap >= 1, videoReady=bool(self.acked),
+                          videoPaused=self.video_gap(now) >= 1, videoReady=bool(self.acked),
                           voiceGrace=True, voicePaused=self.voice.paused, ackBeacon=self.voice.ack_beacon,
                           peak=self.voice.peak,count=self.voice.packets,
                           duplex=bool(self.duplex and self.duplex.available()),
-                          desktopText=bool(self.desktop_text and self.desktop_text.tick()),
+                          desktopText=text_enabled, desktopLive=text_enabled,
                           skydive=bool(self.skydive), mic=self.voice.mode, clicks=bool(self.click),
                           pointer=bool(self.pointer), scroll=bool(self.pointer), spaces=bool(self.space))
                 self.voice.peak = 0

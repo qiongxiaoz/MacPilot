@@ -76,8 +76,10 @@ class DuplexAudio:
             try:
                 async with asyncio.timeout(VIEW_TIMEOUT if self.session.voice.recoverable else .15):
                     await self.session.ws.send_bytes(header + pcm)
-            except (OSError, RuntimeError):
-                if self.session.voice.recoverable and self.press:
+            except (OSError, RuntimeError) as error:
+                # A broken socket is terminal. A write timeout alone is not
+                # enough evidence to close a viewer that is still responding.
+                if self.session.voice.recoverable and self.press and not isinstance(error, TimeoutError):
                     self.session.timeout()
                 raise
 
@@ -95,13 +97,8 @@ class DuplexAudio:
             self.session.send(type="duplex", press=self.press, state="ready")
             # Drain the gate and ready events in order before accepting the
             # microphone or putting the first binary packet on the socket.
-            try:
-                async with asyncio.timeout(VIEW_TIMEOUT if self.session.voice.recoverable else .35):
-                    await self.session.outbox.join()
-            except TimeoutError:
-                if self.session.voice.recoverable and self.press:
-                    self.session.timeout()
-                raise
+            async with asyncio.timeout(VIEW_TIMEOUT if self.session.voice.recoverable else .35):
+                await self.session.outbox.join()
             if not self.live():
                 return
             self.ready = True
@@ -133,10 +130,12 @@ class DuplexAudio:
         except* (OSError, RuntimeError, TimeoutError):
             pass
         finally:
-            # The audio task can observe an expired lease before the monitor.
-            # Close as a network timeout before sending a terminal mic error.
-            if self.press and self.session.voice_timed_out():
+            # A network loss may reach this task before the viewer monitor.
+            # A missing press alone stops audio without retiring the desktop.
+            if self.press and self.session.viewer_timed_out():
                 self.session.timeout()
+            elif self.press and self.session.voice.clock() >= self.session.voice.expires:
+                state = "ended"
             self.stop(state)
             try:
                 if self.process:

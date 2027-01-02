@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
 import mac_session
+from media import VIEW_TIMEOUT
 
 
 class ScreenLogin:
@@ -18,6 +19,7 @@ class ScreenLogin:
         self.epoch = host.lock_epoch
         self.phone = host.direct.active
         self.handed_off = False
+        self.close_code = 1008
         self.sharing = False
         self.transition = None
         self.revoked = False
@@ -100,7 +102,10 @@ class ScreenLogin:
                 now = time.monotonic()
                 locked = self.host.check_lock(force=True)
                 if locked:
-                    if self.handed_off or now-start > 300:
+                    if self.handed_off:
+                        self.close_code = 4001
+                        return
+                    if now-start > 300:
                         return
                     if not self.locked():
                         if self.awaiting_unlock():
@@ -120,7 +125,11 @@ class ScreenLogin:
                         pending.cancel()
                         await asyncio.gather(pending, return_exceptions=True)
                         pending = None
-                if now-acknowledged > 4:
+                # Once HD takes over we only retain the read-only sharing socket.
+                # A missing ACK is transport loss, never a new login attempt.
+                if now-acknowledged > (VIEW_TIMEOUT if self.handed_off else 4):
+                    if self.handed_off:
+                        self.close_code = 4002
                     return
                 if now >= next_status:
                     seq += 1
@@ -206,5 +215,5 @@ async def serve(host, ws, pub):
         pass
     finally:
         host.screen_login = None
-        await ws.close(code=1008)
+        await ws.close(code=login.close_code if login.handed_off and login.current() else 1008)
     return ws

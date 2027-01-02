@@ -1,11 +1,59 @@
 import asyncio
+import struct
 import unittest
+from unittest.mock import patch
 
 from mac.direct import Peer
 from signaling.protocol import compact
 
 
 class Direct(unittest.IsolatedAsyncioTestCase):
+    def formal_peer(self):
+        with patch("mac.direct.physical_addresses", return_value={"test.invalid"}):
+            peer = Peer(None)
+        self.addAsyncCleanup(peer.close)
+        peer.formal = True
+        return peer
+
+    async def test_ordered_burst_after_retransmission_preserves_heartbeat_and_release(self):
+        peer = self.formal_peer()
+        # One late SCTP chunk can release many ordered messages in the same event-loop turn.
+        burst = [struct.pack("!cIIIII", b"B", 1, 972, 1, seq, 1) + bytes(960)
+                 for seq in range(33)]
+        burst.insert(16, struct.pack("!cIIB", b"Q", 0, 1, 1))
+        release = b'{"type":"up","press":1}'
+        burst.append(struct.pack("!cII", b"T", 1, len(release)) + release)
+        for message in burst:
+            peer.control.emit("message", message)
+        self.assertEqual(peer.messages.qsize(), len(burst))
+        self.assertEqual([peer.messages.get_nowait() for _ in burst], burst)
+        self.assertTrue(peer.messages.empty())
+
+    async def test_sustained_overload_ends_stream_before_stale_inputs_can_run(self):
+        peer = self.formal_peer()
+        action = b'{"type":"pointer","action":"down","beacon":1}'
+        frame = struct.pack("!cII", b"T", 1, len(action)) + action
+        for _ in range(150):
+            peer.control.emit("message", frame)
+        self.assertIn(peer.control.readyState, ("closing", "closed"))
+        self.assertIsNone(peer.messages.get_nowait())
+        self.assertTrue(peer.messages.empty())
+
+    async def test_short_bursts_do_not_raise_the_byte_budget_for_large_fragments(self):
+        peer = self.formal_peer()
+        chunk = struct.pack("!cII", b"B", 1, 12279) + bytes(12279)
+        for _ in range(32):
+            peer.control.emit("message", chunk)
+        for _ in range(32):
+            self.assertEqual(peer.messages.get_nowait(), chunk)
+        for _ in range(32):
+            peer.control.emit("message", chunk)
+        self.assertEqual(peer.messages.qsize(), 32)
+        peer.control.emit("message", chunk)
+        self.assertEqual(peer.messages.qsize(), 1)
+        self.assertIsNone(peer.messages.get_nowait())
+        self.assertTrue(peer.messages.empty())
+
     async def test_long_upload_drains_bounded_queue_before_final_receipt(self):
         from types import SimpleNamespace
         from mac.measure import measure

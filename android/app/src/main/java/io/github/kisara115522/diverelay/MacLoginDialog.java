@@ -12,6 +12,7 @@ import android.os.Looper;
 final class MacLoginDialog {
     interface Events {
         void checkDesktop();
+        void interrupted(boolean relocked);
         void ended(String message);
     }
     private final MainActivity app;
@@ -150,7 +151,7 @@ final class MacLoginDialog {
                     if(direct){
                         main.removeCallbacks(timeout);
                         canvas.deliver("direct-keys");
-                        login=new DirectLoginPipe(app,origin,this::deliver,this::handoff,this::end);
+                        login=new DirectLoginPipe(app,origin,this::deliver,this::handoff,this::end,events::interrupted);
                         break;
                     }
                     watch=new DesktopWatch(app,origin,peer,canvas::deliver,()->{if(!closed)pipe.open(origin,peer);},

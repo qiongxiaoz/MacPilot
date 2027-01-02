@@ -264,6 +264,7 @@ class RemoteUnlock(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(task,2)
         self.writer.close.assert_called_once()
         self.assertIsNone(self.host.screen_login)
+        self.assertEqual(ws.code, 4001)
         self.assertEqual(self.writer.write.call_count, 2)
 
     async def test_non_apple_authentication_rejected(self):
@@ -273,6 +274,27 @@ class RemoteUnlock(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(task,1)
         self.writer.close.assert_called_once()
         self.writer.write.assert_called_once_with(b"RFB 003.008\n")
+
+    async def test_hd_keepalive_loss_is_distinct_from_login_rejection(self):
+        # Freeze only the login clock. The actual lock monitor and the loop still run.
+        now = 100.
+        self.enterContext(patch("screen_login.time", SimpleNamespace(monotonic=lambda: now)))
+        ws, task = await self.exchange()
+        self.locked = False
+        async with asyncio.timeout(1):
+            while not self.host.screen_login.handed_off:
+                await asyncio.sleep(.01)
+        now += .5
+        await self.next_status(ws, task, 2)
+        await asyncio.sleep(.05)
+        now += 4.2
+        await asyncio.wait({task}, timeout=.3)
+        self.assertFalse(task.done())
+        now += 1.
+        await asyncio.wait_for(task, 1)
+        self.assertEqual(ws.code, 4002)
+        self.writer.close.assert_called_once()
+        self.writer.write.assert_not_called()
 
     async def test_unlock_waits_for_the_native_notification_without_login_input(self):
         ws, task = await self.exchange()
@@ -339,6 +361,7 @@ class RemoteUnlock(unittest.IsolatedAsyncioTestCase):
         await self.admin("login-revoke "+self.fp)
         await asyncio.wait_for(task,1)
         self.writer.close.assert_called_once()
+        self.assertEqual(ws.code, 1008)
         self.assertIn(self.pub,self.direct.granted())
         self.assertTrue(self.devices.known(self.pub))
 

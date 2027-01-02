@@ -21,20 +21,22 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
     private WebSocket socket;
     private final Consumer<String> deliver, failure;
     private final Runnable handoff;
+    private final Consumer<Boolean> interrupted;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final DirectLoginState gate=new DirectLoginState();
     private static final ExecutorService credentials=Executors.newSingleThreadExecutor();
     private LoginVault vault;
     private boolean automatic;
-    private final Runnable timeout=this::lost;
+    private final Runnable timeout=()->transportLost(4002);
     private Runnable cancelPrompt;
     private boolean closed;
 
     DirectLoginPipe(MainActivity app,String origin,Consumer<String> deliver,Runnable handoff,
-                    Consumer<String> failure){
+                    Consumer<String> failure,Consumer<Boolean> interrupted){
         this.app=app;
         this.deliver=deliver;
         this.handoff=handoff;
+        this.interrupted=interrupted;
         this.failure=failure;
         pair=new Pairing(app,null);
         if(!app.foreground || !pair.origin.equals(origin))throw new SecurityException();
@@ -48,6 +50,13 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
     }
     private void lost(){
         fail(tr("直连登录已结束，请检查网络、屏幕共享和本机授权后重试。"));
+    }
+    private void transportLost(int code){
+        if(!active())return;
+        boolean relocked=gate.relocked(code);
+        if(!relocked && !gate.recoverDesktop(code)){lost();return;}
+        close();
+        interrupted.accept(relocked);
     }
     private void fail(String message){
         if(closed)return;
@@ -98,7 +107,8 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
         main.post(()->{
             if(!active())return;
             try {
-                if(text.length()>4096 || Link.now()-received>4000){lost();return;}
+                if(text.length()>4096){lost();return;}
+                if(Link.now()-received>4000){transportLost(4002);return;}
                 var msg=new JSONObject(text);
                 switch(msg.getString("type")){
                     case "challenge" -> {
@@ -118,9 +128,12 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
                                 !(msg.opt("sequence") instanceof Number seq) ||
                                 seq.doubleValue()!=seq.longValue()){lost();return;}
                         var event=gate.status(seq.longValue(),locked,Boolean.TRUE.equals(msg.opt("wakeDisplay")));
-                        if(!socket.send("ack:"+seq.longValue())){lost();return;}
-                        renew(5000);
+                        boolean acknowledged=socket.send("ack:"+seq.longValue());
+                        // Retire the interactive viewer even if this very ACK could not be queued.
                         if(event==DirectLoginState.Event.HANDOFF)handoff.run();
+                        if(closed)return;
+                        if(!acknowledged){transportLost(1006);return;}
+                        renew(5000);
                         if(!gate.interactive())return;
                         var view=new JSONObject().put("locked",true);
                         if(msg.optJSONArray("displays")!=null)view.put("displays",msg.getJSONArray("displays"));
@@ -235,7 +248,12 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
     @Override public void onFailure(WebSocket ws,Throwable error,Response response){
         main.post(()->{
             if(!active())return;
-            if(response!=null || !gate.retryDiscovery(error)){lost();return;}
+            if(response!=null){lost();return;}
+            if(!gate.retryDiscovery(error)){
+                if(VoiceReconnect.transientFailure(error))transportLost(1006);
+                else lost();
+                return;
+            }
             socket.cancel();
             // The original 45 s deadline continues to run while retrying.
             main.postDelayed(()->{
@@ -245,6 +263,6 @@ final class DirectLoginPipe extends WebSocketListener implements AutoCloseable {
             },800);
         });
     }
-    @Override public void onClosing(WebSocket ws,int code,String reason){main.post(this::lost);}
-    @Override public void onClosed(WebSocket ws,int code,String reason){main.post(this::lost);}
+    @Override public void onClosing(WebSocket ws,int code,String reason){main.post(()->transportLost(code));}
+    @Override public void onClosed(WebSocket ws,int code,String reason){main.post(()->transportLost(code));}
 }

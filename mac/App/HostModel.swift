@@ -92,70 +92,123 @@ final class HostModel: ObservableObject {
     @Published var allowPilot=false {didSet { defaults.set(allowPilot,forKey:"allowPilot") }}
     @Published var allowClicks=false {
         didSet {
-            if !allowClicks {pointer.cancel();allowDesktopText=false;allowOtherText=false}
+            if !allowClicks {pointer.cancel();allowRemoteKeyboard=false}
             defaults.set(allowClicks,forKey:"allowClicks")
             if online && !toolsOnly { send(allowClicks ? "clicks-on":"clicks-off") }
         }
     }
-    @Published var allowDesktopText=false {didSet {syncText()}}
-    @Published var allowOtherText=false {didSet {syncText()}}
-    private var textEnabled:Bool {allowClicks && (allowDesktopText || allowOtherText)}
+    @Published var allowRemoteKeyboard=false {
+        didSet {
+            defaults.set(allowRemoteKeyboard,forKey:"allowRemoteKeyboard")
+            syncText()
+        }
+    }
+    private var textEnabled:Bool {allowClicks && allowRemoteKeyboard}
     private func syncText() {
         clearDesktopText()
         if online && !toolsOnly {send(textEnabled ? "text-on":"text-off")}
     }
     private var desktopText:DesktopText?
-    private var textTarget:(token:String, device:String, until:TimeInterval)?
-    private var textClick:(point:CGPoint, time:TimeInterval)?
-    private func clearDesktopText() {
+    private var textTarget:(token:String, device:String, until:TimeInterval, live:Bool)?
+    private var textClick:(point:CGPoint, time:TimeInterval, window:DesktopText.Window?)?
+    private func clearDesktopText(keepTap:Bool = false) {
         desktopText?.clear()
         desktopText=nil
         textTarget=nil
-        textClick=nil
+        if !keepTap { textClick=nil }
+    }
+
+    func frontAppChanged() {
+        if let click=textClick, click.window?.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier {
+            return
+        }
+        clearDesktopText()
     }
 
     private func handleDesktopText(_ message:[String:Any]) {
         guard let request=message["request"] as? String else {return}
         let hostID = startingID
-        let reply: (Bool) -> Void = { [weak self] success in
-            guard let self, self.startingID == hostID, self.online else {return}
-            if let data=try? JSONSerialization.data(withJSONObject:["desktopText":true,"request":request,"ok":success]) {
-                self.send(String(decoding:data,as:UTF8.self))
+        func reply(_ success:Bool, live:Bool = false, window:Bool = false, hint:Bool = false) {
+            guard startingID == hostID, online else {return}
+            var result:[String:Any]=["desktopText":true,"request":request,"ok":success]
+            if live { result["live"]=true; result["window"]=window }
+            if hint { result["hint"]=true }
+            if let data=try? JSONSerialization.data(withJSONObject:result) {
+                send(String(decoding:data,as:UTF8.self))
             }
         }
         let now=ProcessInfo.processInfo.systemUptime
         guard textEnabled, online, desktopInputAvailable, !speaking, !duplexActive,
-              !pointer.dragging, message["device"] as? String == active,
+              !pointer.dragging, !active.isEmpty, message["device"] as? String == active,
               let timestamp=message["timestamp"] as? Double,
               (0...0.35).contains(Date().timeIntervalSince1970-timestamp),
               let token=message["token"] as? String, token.utf8.count==32,
               let action=message["action"] as? String else {clearDesktopText();reply(false);return}
+        let live=message["live"] as? Bool == true
         if action=="focus" {
             let click=textClick
-            clearDesktopText()
-            guard let auto=message["auto"] as? Bool else {reply(false);return}
-            var point:CGPoint?
+            let general=message["general"] as? Bool == true
+            guard let auto=message["auto"] as? Bool, !live || general else {
+                clearDesktopText(); reply(false); return
+            }
+            clearDesktopText(keepTap:auto)
+            let editor=DesktopText(scope:general ? .general : .codexOnly)
+            desktopText=editor
+            let display=sharedDisplay, device=active
+            let finish:(Bool)->Void = { [weak self, weak editor] found in
+                guard let self, let editor, self.desktopText === editor else {reply(false);return}
+                guard self.online, self.startingID==hostID, self.desktopInputAvailable,
+                      self.active==device, self.sharedDisplay==display, !self.pointer.dragging,
+                      !self.speaking, !self.duplexActive, self.textEnabled else {
+                    self.clearDesktopText()
+                    reply(false)
+                    return
+                }
+                if live {
+                    guard let click, let window=click.window, window.display==display,
+                          ProcessInfo.processInfo.systemUptime-click.time < (auto ? 0.8 : 30) else {
+                        reply(false); return
+                    }
+                    if auto && !found {
+                        let hint=message["visual"] as? Bool == true && editor.suggestsKeyboard(window,at:click.point)
+                        reply(false,hint:hint)
+                        return
+                    }
+                    guard editor.beginLive(window,at:click.point,manual:!auto) else {reply(false);return}
+                } else if !found {reply(false);return}
+                self.textTarget=(token,device,now+180,live)
+                reply(true,live:live,window:editor.windowOnly)
+            }
             if auto {
                 guard let click, now-click.time < 0.8 else {reply(false);return}
-                point=click.point
+                editor.rememberTap(on:display, at:click.point, until:click.time+0.8, reply:finish)
+            } else {
+                finish(!live && editor.remember(on:display))
             }
-            // An older client labels its editor as Codex-only.
-            let general=allowOtherText && message["general"] as? Bool == true
-            let editor=DesktopText(scope:.init(codex:allowDesktopText,otherApps:general))
-            guard editor.remember(on:sharedDisplay, at:point) else {reply(false);return}
-            desktopText=editor
-            textTarget=(token,active,now+180)
+            return
+        }
+        guard let desktopText, let target=textTarget, target.token==token, target.live==live,
+              target.device==active, now<target.until else {clearDesktopText();reply(false);return}
+        textTarget=nil
+        textClick=nil
+        if !live, action=="insert", let text=message["text"] as? String {
+            desktopText.insert(text,on:sharedDisplay) {reply($0)}
+            return
+        }
+        guard live, let next=message["nextToken"] as? String, next.utf8.count==32, next != token else {
+            clearDesktopText(); reply(false); return
+        }
+        let key:DesktopText.Key
+        if action=="type", let text=message["text"] as? String {key = .text(text)}
+        else if action=="backspace", message["text"] == nil {key = .backspace}
+        else {clearDesktopText();reply(false);return}
+        desktopText.press(key,on:sharedDisplay) { [weak self, weak desktopText] ok in
+            guard let self, let desktopText, self.desktopText === desktopText, self.startingID==hostID,
+                  ok, self.active==target.device, self.online, self.desktopInputAvailable, self.textEnabled,
+                  !self.speaking, !self.duplexActive, ProcessInfo.processInfo.systemUptime<target.until
+                  else {reply(false);return}
+            self.textTarget=(next,target.device,target.until,true)
             reply(true)
-        } else {
-            guard action=="insert", let desktopText, let target=textTarget, target.token==token,
-                  target.device==active, now<target.until, let text=message["text"] as? String else {
-                clearDesktopText()
-                reply(false)
-                return
-            }
-            textTarget=nil
-            textClick=nil
-            desktopText.insert(text,on:sharedDisplay,reply:reply)
         }
     }
     @Published var allowSpaces=false {
@@ -223,6 +276,7 @@ final class HostModel: ObservableObject {
         allowFiles=d.bool(forKey:"allowFiles")
         allowPilot=d.bool(forKey:"allowPilot")
         allowClicks=d.bool(forKey:"allowClicks")
+        allowRemoteKeyboard=allowClicks && d.bool(forKey:"allowRemoteKeyboard")
         allowSpaces=d.bool(forKey:"allowSpaces")
         allowActions=d.object(forKey:"allowActions") as? Bool ?? true
         refresh()
@@ -606,6 +660,7 @@ final class HostModel: ObservableObject {
             error=m["error"] as? String ?? "启动失败。"
             networkAction=m["action"] as? String ?? ""
         case "space":
+            clearDesktopText()
             guard allowSpaces, online, desktopInputAvailable, !pointer.dragging,
                   let shortcut=SpaceShortcut(event:m, active:active, now:Date().timeIntervalSince1970)
                   else {return}
@@ -628,11 +683,13 @@ final class HostModel: ObservableObject {
                 pointer.cancel()
                 return
             }
+            let tap = action == .click && textEnabled && !speaking && !duplexActive
+                ? DesktopPointer.point(in:CGDisplayBounds(sharedDisplay),x:x,y:y) : nil
+            let window = tap.flatMap {DesktopText.window(on:sharedDisplay,at:$0,receivingTap:true)}
             if !pointer.send(action,on:sharedDisplay,x:x,y:y,dy:m["dy"] as? Double) {
                 error=tr("无法操控桌面，请检查显示器和辅助功能授权。")
-            } else if action == .click, textEnabled, !speaking, !duplexActive,
-                      let point=DesktopPointer.point(in:CGDisplayBounds(sharedDisplay),x:x,y:y) {
-                textClick=(point,ProcessInfo.processInfo.systemUptime)
+            } else if let tap {
+                textClick=(tap,ProcessInfo.processInfo.systemUptime,window)
             }
         case "pilot":
             guard let request=m["request"] as? String, let device=m["device"] as? String,

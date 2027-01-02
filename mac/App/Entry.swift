@@ -54,6 +54,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
             self.setIcon(self.host.speaking ? "talk" : self.host.active.isEmpty ? "waiting":"connected")
         }
         let center=NSWorkspace.shared.notificationCenter
+        observe(center,NSWorkspace.didActivateApplicationNotification){$0.frontAppChanged()}
         observe(center,NSWorkspace.willSleepNotification){$0.suspend(sleep:true)}
         observe(center,NSWorkspace.didWakeNotification){$0.suspend(sleep:false)}
         observe(center,NSWorkspace.sessionDidResignActiveNotification){$0.suspend(locked:true)}

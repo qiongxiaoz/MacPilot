@@ -15,7 +15,7 @@ public final class LoginInstrument extends Instrumentation {
     private LoginCanvas canvas;
     private MainActivity app;
     private boolean playback,player,previews,pilot,loopback,asr,fixtures,mic,vault;
-    private boolean voiceProject,desktopVoice,duplex,desktopText,recovery,requireIme;
+    private boolean voiceProject,desktopVoice,duplex,desktopText,liveTyping,recovery,requireIme;
     @Override public void onCreate(Bundle b){super.onCreate(b);
         requireIme=b!=null && "true".equals(b.getString("requireIme"));
         vault=b!=null && "true".equals(b.getString("vault"));
@@ -23,6 +23,7 @@ public final class LoginInstrument extends Instrumentation {
         recovery=b!=null && "true".equals(b.getString("recovery"));
         duplex=recovery || (b!=null && "true".equals(b.getString("duplex")));
         desktopText=b!=null && "true".equals(b.getString("desktopText"));
+        liveTyping=b!=null && "true".equals(b.getString("liveTyping"));
         voiceProject=b!=null && "true".equals(b.getString("voiceProject"));
         playback=b!=null && "true".equals(b.getString("playback"));
         mic=b!=null && "true".equals(b.getString("mic"));
@@ -613,6 +614,75 @@ public final class LoginInstrument extends Instrumentation {
         runOnMainSync(()->link.fail("test"));
         awaitUi(()->!app.desktopText.open() && !app.controlling,"disconnect retained draft");
     }
+    private void verifyDirectTyping() throws Exception {
+        check("ranchu".equals(android.os.Build.HARDWARE),"disposable emulator only");
+        check(Pairing.saved(app).isEmpty() || Pairing.saved(app).equals("http://127.0.0.1:18861"),
+            "requires empty test pairing");
+        runOnMainSync(()->{
+            if(!Pairing.saved(app).isEmpty())Pairing.forget(app);
+            app.connect("http://127.0.0.1:18861/#"+"K".repeat(32));
+        });
+        awaitUi(()->app.live && app.link.canType() && app.hasWindowFocus(),"live type capability");
+        startInPortrait();
+        runOnMainSync(()->{app.bars(true,false);app.operate.performClick();});
+        awaitUi(()->app.controlling,"control mode");
+        Thread.sleep(400);
+        var surface=app.surface;
+        float y=surface.getTop()+surface.getHeight()*.48f;
+        SpaceSwipeInstrument.tap(this,app,surface.getLeft()+surface.getWidth()*.64f,y);
+        awaitUi(()->liveEditor()!=null && liveEditor().hasWindowFocus(),"verified focus did not start live typing");
+        if(requireIme && android.os.Build.VERSION.SDK_INT>=30){
+            awaitUi(()->liveEditor()!=null && liveEditor().getRootWindowInsets()
+                .isVisible(android.view.WindowInsets.Type.ime()),"remote IME not visible");
+        }
+        var connection=new java.util.concurrent.atomic.AtomicReference<android.view.inputmethod.InputConnection>();
+        runOnMainSync(()->{
+            var e=liveEditor();
+            check(e.isFocused(),"missing IME focus");
+            check((app.desktopText.dialog.getWindow().getAttributes().flags &
+                    android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0,"unprotected live input");
+            app.startVoice();
+            check(app.heldPress==0,"voice opened during live typing");
+            connection.set(e.onCreateInputConnection(new android.view.inputmethod.EditorInfo()));
+            connection.get().setComposingText("nihao",1);
+        });
+        Thread.sleep(180);
+        SpaceSwipeInstrument.expectPointer("click");
+        runOnMainSync(()->{
+            connection.get().commitText("你好 👋",1);
+            connection.get().deleteSurroundingText(1,0);
+        });
+        Thread.sleep(350);
+        check(SpaceSwipeInstrument.expectPointer("backspace").getInt("count")==2,"composition or duplicate delivery");
+        runOnMainSync(()->connection.get().performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE));
+        awaitUi(()->!app.desktopText.open() && app.hasWindowFocus(),"done did not dismiss");
+        runOnMainSync(()->connection.get().commitText("你好 👋",1));
+        Thread.sleep(240);
+        check(SpaceSwipeInstrument.expectPointer("backspace").getInt("count")==2,"late IME callback typed");
+        SpaceSwipeInstrument.tap(this,app,surface.getLeft()+surface.getWidth()*.41f,y);
+        SpaceSwipeInstrument.expectPointer("hint");
+        Thread.sleep(200);
+        check(!app.desktopText.open(),"a blink authorized direct typing");
+        runOnMainSync(()->app.root.findViewWithTag("desktop:keyboard").performClick());
+        awaitUi(()->liveEditor()!=null && liveEditor().hasWindowFocus(),"manual window keyboard");
+        runOnMainSync(()->{
+            var editor=(android.widget.TextView)liveEditor();
+            check(Language.tr("当前窗口直输 · 请确认光标，勿输密码").contentEquals(editor.getText()),
+                "no window-only warning");
+            var input=editor.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+            input.commitText("你好 👋",1);
+            input.commitText("reject",1);
+            input.commitText("你好 👋",1);
+        });
+        awaitUi(()->!app.desktopText.open() && app.hasWindowFocus(),"rejection did not close keyboard");
+        Thread.sleep(240);
+        check(SpaceSwipeInstrument.expectPointer("invalid").getInt("count")==4,"continued after rejection");
+        runOnMainSync(()->app.link.fail("test"));
+    }
+    private android.view.View liveEditor(){
+        return !app.desktopText.open()?null:
+            app.desktopText.dialog.getWindow().getDecorView().findViewWithTag("desktop:live");
+    }
     private android.widget.EditText draftField(){
         return app.desktopText.dialog.getWindow().getDecorView().findViewWithTag("desktop:draft");
     }
@@ -969,6 +1039,12 @@ public final class LoginInstrument extends Instrumentation {
             if(vault){
                 LoginVaultInstrument.verify(this,app);
                 result.putString("login","PASS biometric signature, encrypted login, account only, clear and unpair");
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
+            if(liveTyping){
+                verifyDirectTyping();
+                result.putString("typing","PASS composition, live type, delete, done, hint, window warning and rejection");
                 finish(Activity.RESULT_OK,result);
                 return;
             }

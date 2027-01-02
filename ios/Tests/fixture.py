@@ -72,16 +72,24 @@ class TestSession(SocketSession):
     """Never delegate Skydive requests to the Mac desktop helper."""
 
     pause_until = 0.
+    legacy_text = False
 
     def send(self, **payload):
         if payload.get("type") == "tick":
             if asyncio.get_running_loop().time() < self.pause_until:
                 return
             payload["skydive"] = True
+            if self.legacy_text:
+                payload.pop("desktopLive", None)
         super().send(**payload)
 
     def receive(self, raw):
         message = json.loads(raw)
+        if self.legacy_text and message.get("type") == "desktopText":
+            # Simulate an old host that understands only one-shot insertion.
+            message.pop("visual", None)
+            message.pop("live", None)
+            raw = json.dumps(message, ensure_ascii=False)
         if message.get("type") != "skydive":
             super().receive(raw)
             return
@@ -113,7 +121,7 @@ class TestAuth(Auth):
     scenario = "x"
 
     def allowed(self, hello, pub):
-        for mode in ("L", "D", "C", "A", "R", "P", "B", "T", "H"):
+        for mode in ("L", "D", "C", "A", "R", "P", "B", "T", "H", "K"):
             if hello.get("token") == mode * 32:
                 self.token = mode * 32
                 self.scenario = mode
@@ -157,7 +165,7 @@ async def socket(request):
         auth.scenario = "B"
     print("verified", accepted[1], flush=True)
     await ws.send_json({"type": "ready"})
-    if auth.scenario not in ("x","R","P","B","T"):
+    if auth.scenario not in ("x","R","P","B","T","K"):
         await simulate_lock(ws, auth.scenario)
         return ws
     session = TestSession(Synthetic(), Voice("meter"), ws)
@@ -168,10 +176,10 @@ async def socket(request):
     # Advertise control only in the pointer test. Never send desktop input.
     pointer = request.app["pointer"]
     pointer.clear()
-    if auth.scenario in ("P","B","T"):
+    if auth.scenario in ("P","B","T","K"):
         session.click = lambda x, y: pointer.update(action="click", x=x, y=y)
         session.pointer = lambda action, x, y, dy=0: pointer.update(action=action, x=x, y=y, dy=dy)
-    if auth.scenario in ("B","T"):
+    if auth.scenario in ("B","T","K"):
         session.voice.mode = "mobile"  # Meter sink constructed above, with no hardware stream.
         request.app["duplex"]["meter"] = session.voice
         if accepted[0] in devices.recovery:
@@ -180,7 +188,36 @@ async def socket(request):
                                done=asyncio.Event(), codex_links=set(), codex_device=None, check_lock=lambda force=False: False)
         session.duplex = SilentDuplex(host, session, accepted[0])
         session.duplex.installed = True
+        if auth.scenario == "K":
+            edits = 0
+
+            def simulate_live(event, **fields):
+                nonlocal edits
+                finish = session.desktop_text.finish
+                request_id = fields["request"]
+                action = fields["action"]
+                if action == "focus":
+                    opaque = .38 < pointer.get("x", 0) < .44
+                    if not fields.get("live"):
+                        finish(request_id, False)
+                    elif fields["auto"] and opaque:
+                        # A blink alone can never authorize typing.
+                        finish(request_id, False, hint=True)
+                        if fields.get("visual"):
+                            session.video.on_caret(request_id)
+                            pointer.update(action="hint")
+                    else:
+                        finish(request_id, True, live=True, window=opaque)
+                    return
+                edits += 1
+                ok = action == "backspace" or (action == "type" and fields.get("text") == "你好 👋")
+                pointer.update(action=action if ok else "invalid", count=edits)
+                finish(request_id, ok)
+
+            host.text_handler = simulate_live
+            session.desktop_text = DesktopText(host, session, accepted[0])
         if auth.scenario == "T":
+            session.legacy_text = True
             first_manual = True
             inserted = 0
 
