@@ -1,8 +1,8 @@
-# Skydive Mobile 安装与配置指南
+# MacPilot 安装与配置指南
 
 [English](GETTING_STARTED.en.md) · **简体中文**
 
-[选择安装方式](README.zh-CN.md#获取应用) · [验证下载文件](RELEASE_NOTES.zh-CN.md#验证下载文件) · [在外面使用](#在外面使用) · [语音设置](#让-skydive-听见你) · [常见问题](#常见问题)
+[下载 0.7.6](https://github.com/qiongxiaoz/MacPilot/releases/tag/v0.7.6) · [验证下载文件](README.zh-CN.md#获取应用) · [在外面使用](#在外面使用) · [语音设置](#让-skydive-听见你) · [常见问题](#常见问题)
 
 完成前三步即可查看 Mac 桌面。第 4、5 步介绍语音输入与 Skydive 控制。可随时从 Mac「新手引导」或手机「图文教程」访问配置说明。
 
@@ -12,16 +12,16 @@
 
 ## 1　安装与屏幕录制授权
 
-**Mac** · 双击 PKG 启动安装程序。如需语音输入，请保留 **Skydive Mobile Mic** 组件。仅查看桌面或测试输入电平时，可在「自定」中取消该组件。安装完成后即可启动应用。
+**[Mac 安装包（PKG）](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-macOS-arm64.pkg)** · 双击 PKG 启动安装程序。如需语音输入，请保留 **Skydive Mobile Mic** 组件。仅查看桌面或测试输入电平时，可在「自定」中取消该组件。安装完成后即可启动应用。
 
 若 macOS 提示无法验证开发者，先核实文件来源与完整性。对自己构建或确认可信的安装包，可在「系统设置 → 隐私与安全性」下方点「仍要打开」。[查看 Apple 的打开说明](https://support.apple.com/zh-cn/102445)
 
-**Android** · 打开 APK，点「安装」。遇到安装来源提示，在系统设置中为下载这个文件的浏览器或文件管理器开启「允许来自此来源」，安装后可关闭。[查看 Android 安装说明](https://support.google.com/android/answer/9457058?hl=zh-Hans)
+**[安卓安装包（APK）](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-Android.apk)** · 打开 APK，点「安装」。遇到安装来源提示，在系统设置中为下载这个文件的浏览器或文件管理器开启「允许来自此来源」，安装后可关闭。[查看 Android 安装说明](https://support.google.com/android/answer/9457058?hl=zh-Hans)
 
 **iOS · Coming soon**
 
-1. 打开「应用程序 → Skydive Mobile」，点「允许屏幕录制」。
-2. 在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」打开 **Skydive Mobile**。部分系统显示为「屏幕录制」。[查看 Apple 的录屏设置说明](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac)
+1. 打开「应用程序 → MacPilot」，点「允许屏幕录制」。
+2. 在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」打开 **MacPilot**。部分系统显示为「屏幕录制」。[查看 Apple 的录屏设置说明](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac)
 3. 按系统提示重新打开应用，选择「重新检查」。确认屏幕录制权限已启用。关闭窗口后，可通过菜单栏双箭头重新打开主机面板。
 
 <p align="center"><img src="shared/guide/step-0.png" width="410" alt="Mac 新手引导第一步，允许屏幕录制和重新检查"></p>
@@ -60,7 +60,7 @@
 
 ## 3　手机配对
 
-在 Mac 上保持配对码窗口打开。在手机上启动 **Skydive Mobile**，扫描本机生成的二维码。下图为配对界面示例。
+在 Mac 上保持配对码窗口打开。在手机上启动 **MacPilot**，扫描本机生成的二维码。下图为配对界面示例。
 
 <p align="center">
   <img src="shared/guide/pair.png" height="315" alt="Mac 上的配对码示例，每个码仅限一次，五分钟内有效">
@@ -281,4 +281,4 @@ RelayHost 是 Skydive Mobile 的手机连接组件。使用同一网络或 IP �
 
 </details>
 
-[回到首页](README.zh-CN.md) · [主机设置、屏幕共享与设备管理](mac/README.zh-CN.md) · [版本说明与校验值](RELEASE_NOTES.zh-CN.md)
+[回到首页](README.zh-CN.md) · [主机设置、屏幕共享与设备管理](mac/README.zh-CN.md) · [版本说明与校验值](https://github.com/qiongxiaoz/MacPilot/releases/tag/v0.7.6)

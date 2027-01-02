@@ -2,13 +2,17 @@
 
 **用安卓手机远程操控 Mac。** 你可以打开应用、输入中文、收发文件，也可以和 Mac 上的 Codex 语音对话。远程桌面和文件传输无需 AI 账号。
 
-0.7.6 测试版 · Android 10+ · macOS 14+（Apple 芯片） · [English](ENGLISH.md)
+[0.7.6 测试版](https://github.com/qiongxiaoz/MacPilot/releases/tag/v0.7.6) · Android 10+ · macOS 14+（Apple 芯片） · [English](ENGLISH.md)
+
+**[下载 Mac 安装包（PKG）](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-macOS-arm64.pkg)** · **[下载安卓安装包（APK）](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-Android.apk)** · [SHA-256 校验值](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/SHA256SUMS.txt)
+
+Mac 安装包尚未经过 Apple 公证。安装前请查看[来源验证与升级说明](README.zh-CN.md#获取应用)。
 
 ## 第一次连接
 
 <a id="build-from-source"></a>
 
-1. **安装两端应用。** 请先[从源码构建](README.zh-CN.md#从源码构建)并安装测试版，再让手机和 Mac 连上同一 Wi-Fi。
+1. **安装两端应用。** 在 Mac 上打开 PKG，在安卓手机上打开 APK。让两台设备连上同一 Wi-Fi。
 2. **在 Mac 上启动主机。** 选择「同一网络」，按提示允许录屏，点「启动主机」→「添加手机」。只用工具和文件时可跳过录屏。
 3. **用手机扫码。** 点「扫描配对码」，核对设备后选「连接桌面」或「仅连接工具」。配对后可从手机首页直接重连。
 
@@ -26,7 +30,7 @@
 
 画面、声音和文件在配对设备间加密直传。MacPilot 不提供中继，网络不支持直连时请换个网络再试。
 
-[使用指南](README.zh-CN.md) · [连接中断怎么办](README.zh-CN.md#断线与恢复) · [开发测试](README.zh-CN.md#验证)
+[使用指南](README.zh-CN.md) · [连接中断怎么办](README.zh-CN.md#断线与恢复) · [从源码构建](README.zh-CN.md#从源码构建) · [开发测试](README.zh-CN.md#验证)
 
 ---
 

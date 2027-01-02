@@ -4,10 +4,14 @@
 
 ## 获取应用
 
-MacPilot 0.7.6 测试版支持 Android 10 及以上版本，以及搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。请先[从源码构建](#从源码构建)。上游 Skydive Mobile 的安装包不包含 MacPilot 新增的功能。
+从 [MacPilot 0.7.6 测试版](https://github.com/qiongxiaoz/MacPilot/releases/tag/v0.7.6) 下载两端应用，也可以[从源码构建](#从源码构建)。
 
-- **Mac**　打开构建生成的 PKG 安装主机。使用桌面双向语音时，保留 Skydive Mobile Mic 组件。若只构建了主机 ZIP，解压后把 `MacPilot.app` 放入「应用程序」。
-- **安卓**　把生成的 APK 传到手机，确认来源后打开安装。升级时请沿用原签名，避免重新配对。
+- **[Mac 安装包（PKG）](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-macOS-arm64.pkg)**　适用于 Apple 芯片和 macOS 14 及以上版本。打开 PKG 安装主机。桌面双向语音需要 macOS 14.2 及以上版本，安装时请保留 Skydive Mobile Mic 组件。
+- **[安卓安装包（APK）](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-Android.apk)**　适用于 Android 10 及以上版本。在手机上打开 APK 安装。发布包无法覆盖签名不同的调试版。卸载旧版会清除手机上的配对和已保存的登录信息。
+
+Mac 安装包未使用 Developer ID 签名，也未经过 Apple 公证，macOS 可能会阻止安装。请先核对下载来源，参阅 [Apple 安全说明](https://support.apple.com/zh-cn/102445)。
+
+**验证下载。** 把两个安装包和 [SHA256SUMS.txt](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/SHA256SUMS.txt) 下载到 Mac 上的同一文件夹，在该目录运行 `shasum -a 256 -c SHA256SUMS.txt`。两个文件都应显示 `OK`。如校验失败，请勿安装。
 
 ## 首次连接
 

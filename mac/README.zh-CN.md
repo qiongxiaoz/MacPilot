@@ -10,14 +10,14 @@
 
 点击面板顶部的地球图标可选择「简体中文」「English」或「跟随系统」。
 
-使用搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。可[从源码构建](#从源码构建)，或[下载 Mac PKG](https://github.com/kisara115522/Skydive-Mobile/releases/download/v0.4.5/Skydive-Mobile-0.4.5-Mac-arm64.pkg) 并[核对校验值](../RELEASE_NOTES.zh-CN.md#验证下载文件)。
+使用搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。可[从源码构建](#从源码构建)，或[下载 Mac PKG](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-macOS-arm64.pkg) 并[核对校验值](../README.zh-CN.md#获取应用)。
 
 主机启动时自动检测麦克风。若驱动已安装但尚未识别，请停止主机，在新手引导第 4 步选择「刷新音频服务」。确认后系统音频会短暂中断。
 
 若 macOS 提示无法验证开发者，先核实文件来源与完整性。对自己构建或确认可信的安装包，可在「系统设置 → 隐私与安全性」下方点「仍要打开」。[查看 Apple 的打开说明](https://support.apple.com/zh-cn/102445)
 
 1. 完整安装包包含菜单栏主机和 **Skydive Mobile Mic**。需要手机语音时，保留麦克风组件，按提示用管理员账户安装，完成后直接打开应用。只看桌面或测音时，可在「自定」取消勾选麦克风。
-2. 打开「应用程序 → Skydive Mobile」，跟随「新手引导」允许屏幕录制，在系统设置里打开 Skydive Mobile。按提示重新打开应用，点「重新检查」。
+2. 打开「应用程序 → MacPilot」，跟随「新手引导」允许屏幕录制，在系统设置里打开 MacPilot。按提示重新打开应用，点「重新检查」。
 3. 选连接方式和屏幕，手机声音先选「仅测音」。点「启动主机 → 添加手机」，在手机上扫描配对码。码在 5 分钟内有效，每部手机单独配对。
 4. 关闭窗口，主机会继续待命。点菜单栏右上角的双箭头打开主机。绿点表示正在共享画面，橙点表示正在接收语音。
 
@@ -117,15 +117,15 @@
 
 ## 从源码构建
 
-使用 [应用源码分支](https://github.com/kisara115522/Skydive-Mobile/tree/v0.4.5)、[Xcode](https://developer.apple.com/xcode/) 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
+使用 [0.7.6 源码](https://github.com/qiongxiaoz/MacPilot/tree/v0.7.6)、[Xcode](https://developer.apple.com/xcode/) 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
 
 ```sh
-git clone --branch v0.4.5 https://github.com/kisara115522/Skydive-Mobile.git
-cd Skydive-Mobile
+git clone --branch v0.7.6 https://github.com/qiongxiaoz/MacPilot.git
+cd MacPilot
 ./mac/build.sh
 ```
 
-脚本按锁文件准备 Python 3.13 环境，在独立的 `.build/macos.*` 目录生成 PKG。安装路径为 `/Applications/Skydive Mobile.app`，虚拟音频设备位于 `/Library/Audio/Plug-Ins/HAL/SkydiveMobileMic.driver`。
+脚本按锁文件准备 Python 3.13 环境，在独立的 `.build/macos.*` 目录生成 PKG。安装路径为 `/Applications/MacPilot.app`，虚拟音频设备位于 `/Library/Audio/Plug-Ins/HAL/SkydiveMobileMic.driver`。
 
 <details>
 <summary>签名、打包和本地验证</summary>

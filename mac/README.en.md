@@ -1,6 +1,6 @@
 # Mac host guide
 
-**English** · [简体中文](README.zh-CN.md) · [Home](../README.md) · [Illustrated setup guide](../GETTING_STARTED.en.md) · [Release notes](../RELEASE_NOTES.en.md)
+**English** · [简体中文](README.zh-CN.md) · [Home](../README.md) · [Illustrated setup guide](../GETTING_STARTED.en.md) · [Release notes](https://github.com/qiongxiaoz/MacPilot/releases/tag/v0.7.6)
 
 Use the Mac menu bar to choose a display, manage paired phones and route Android audio into Skydive.
 
@@ -10,11 +10,11 @@ Use the Mac menu bar to choose a display, manage paired phones and route Android
 
 Use an Apple silicon Mac running macOS 14 or later and a phone running Android 10 or later. **iOS is coming soon.**
 
-1. [Download the Mac PKG](https://github.com/kisara115522/Skydive-Mobile/releases/download/v0.4.5/Skydive-Mobile-0.4.5-Mac-arm64.pkg) or [build from source](#build-from-source). The release app is ad hoc signed and has not been notarized by Apple. [Verify the checksum](../RELEASE_NOTES.en.md#verify-your-download). If macOS asks you to verify the developer, follow [Apple's instructions](https://support.apple.com/en-us/102445) for opening a trusted installer in **System Settings → Privacy & Security → Open Anyway**.
+1. [Download the Mac PKG](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-macOS-arm64.pkg) or [build from source](#build-from-source). The release app is ad hoc signed and has not been notarized by Apple. [Verify the checksum](../ENGLISH.md#downloads). If macOS asks you to verify the developer, follow [Apple's instructions](https://support.apple.com/en-us/102445) for opening a trusted installer in **System Settings → Privacy & Security → Open Anyway**.
 2. Keep **Skydive Mobile Mic** selected to use the phone as a microphone. Approve installation with an administrator account. You can open the app immediately, without restarting your Mac. For viewing or audio metering only, deselect the microphone under **Customize**.
-3. Open **Applications → Skydive Mobile**. In the first guide screen, click **Allow Screen Recording** on the left. Enable Skydive Mobile in **Privacy & Security → Screen & System Audio Recording**. If macOS prompts you, quit and reopen just the app, then click **Check Again**.
+3. Open **Applications → MacPilot**. In the first guide screen, click **Allow Screen Recording** on the left. Enable MacPilot in **Privacy & Security → Screen & System Audio Recording**. If macOS prompts you, quit and reopen just the app, then click **Check Again**.
 4. Choose a network and display, then select **Meter** for phone audio. Click **Start Host**. When the host is ready, click **Add Phone** on the left.
-5. [Install the Android APK](https://github.com/kisara115522/Skydive-Mobile/releases/download/v0.4.5/Skydive-Mobile-0.4.5-Android.apk). Tap **Scan QR Code** on your phone and scan the code on the Mac. Check the address and tap **Connect**. Each phone needs its own code, valid once for five minutes.
+5. [Install the Android APK](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-Android.apk). Tap **Scan QR Code** on your phone and scan the code on the Mac. Check the address and tap **Connect**. Each phone needs its own code, valid once for five minutes.
 
 <p align="center">
   <img src="../assets/en/host.png" width="365" alt="Host tab with display and audio choices below Start Host">
@@ -123,15 +123,15 @@ For a lost phone, revoke that device on the Mac. **Revoke All Pairings** require
 
 ## Build from source
 
-Install [Xcode](https://developer.apple.com/xcode/) and [uv](https://docs.astral.sh/uv/getting-started/installation/) on an Apple silicon Mac. Use the [v0.4.5 source](https://github.com/kisara115522/Skydive-Mobile/tree/v0.4.5) to match the release.
+Install [Xcode](https://developer.apple.com/xcode/) and [uv](https://docs.astral.sh/uv/getting-started/installation/) on an Apple silicon Mac. Use the [v0.7.6 source](https://github.com/qiongxiaoz/MacPilot/tree/v0.7.6) to match the release.
 
 ```sh
-git clone --branch v0.4.5 https://github.com/kisara115522/Skydive-Mobile.git
-cd Skydive-Mobile
+git clone --branch v0.7.6 https://github.com/qiongxiaoz/MacPilot.git
+cd MacPilot
 ./mac/build.sh
 ```
 
-The build uses the locked Python 3.13 environment and writes the PKG to a fresh `.build/macos.*` directory. Look for the final `Package` line. The installer places the app at `/Applications/Skydive Mobile.app` and the audio device at `/Library/Audio/Plug-Ins/HAL/SkydiveMobileMic.driver`.
+The build uses the locked Python 3.13 environment and writes the PKG to a fresh `.build/macos.*` directory. Look for the final `Package` line. The installer places the app at `/Applications/MacPilot.app` and the audio device at `/Library/Audio/Plug-Ins/HAL/SkydiveMobileMic.driver`.
 
 <details>
 <summary>Packaging, signing and tests</summary>

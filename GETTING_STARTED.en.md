@@ -1,6 +1,6 @@
 # From installation to your first conversation
 
-**English** · [简体中文](GETTING_STARTED.md) · [Home](README.md) · [Mac host guide](mac/README.md) · [Release notes](RELEASE_NOTES.en.md)
+**English** · [简体中文](GETTING_STARTED.md) · [Home](README.md) · [Mac host guide](mac/README.md) · [Release notes](https://github.com/qiongxiaoz/MacPilot/releases/tag/v0.7.6)
 
 Finish steps 1–3 to see your Mac on Android. Continue through steps 4–5 to talk to Skydive. For cellular access, see [Away from home](#away-from-home).
 
@@ -12,16 +12,16 @@ Finish steps 1–3 to see your Mac on Android. Continue through steps 4–5 to t
 
 | Platform | What to do |
 | --- | --- |
-| [Mac installer · PKG](https://github.com/kisara115522/Skydive-Mobile/releases/download/v0.4.5/Skydive-Mobile-0.4.5-Mac-arm64.pkg) | On an Apple silicon Mac running macOS 14 or later, open the package. Keep **Skydive Mobile Mic** selected for voice. To view the desktop or test audio only, choose **Customize** and deselect the microphone. |
-| [Android app · APK](https://github.com/kisara115522/Skydive-Mobile/releases/download/v0.4.5/Skydive-Mobile-0.4.5-Android.apk) | On Android 10 or later, open the APK and tap **Install**. If prompted, enable **Allow from this source** for the browser or file manager you used, then return to the installer. You can turn it off again afterward. [Android installation help](https://support.google.com/android/answer/9457058?hl=en) |
+| [Mac installer · PKG](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-macOS-arm64.pkg) | On an Apple silicon Mac running macOS 14 or later, open the package. Keep **Skydive Mobile Mic** selected for voice. To view the desktop or test audio only, choose **Customize** and deselect the microphone. |
+| [Android app · APK](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-Android.apk) | On Android 10 or later, open the APK and tap **Install**. If prompted, enable **Allow from this source** for the browser or file manager you used, then return to the installer. You can turn it off again afterward. [Android installation help](https://support.google.com/android/answer/9457058?hl=en) |
 | iOS | **Coming soon** |
 
-The Mac app is ad hoc signed and has not been notarized by Apple. [Verify the package](RELEASE_NOTES.en.md#verify-your-download) before opening it. If macOS asks you to verify the developer, review [Apple's guidance](https://support.apple.com/en-us/102445). For a package you trust, open **System Settings → Privacy & Security** and select **Open Anyway**.
+The Mac app is ad hoc signed and has not been notarized by Apple. [Verify the package](ENGLISH.md#downloads) before opening it. If macOS asks you to verify the developer, review [Apple's guidance](https://support.apple.com/en-us/102445). For a package you trust, open **System Settings → Privacy & Security** and select **Open Anyway**.
 
 The microphone installs without restarting your Mac. Open the app as soon as the installer finishes.
 
-1. Open **Applications → Skydive Mobile**. In the first setup screen, select **Allow Screen Recording**, the left button under the permission instructions.
-2. In **System Settings → Privacy & Security → Screen & System Audio Recording**, enable **Skydive Mobile**. Some versions of macOS call this **Screen Recording**. [Apple screen recording settings](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac)
+1. Open **Applications → MacPilot**. In the first setup screen, select **Allow Screen Recording**, the left button under the permission instructions.
+2. In **System Settings → Privacy & Security → Screen & System Audio Recording**, enable **MacPilot**. Some versions of macOS call this **Screen Recording**. [Apple screen recording settings](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac)
 3. If macOS asks you to quit and reopen the app, do so. Choose **Check Again** on the right. Once the permission shows a checkmark, select **Next**.
 
 <p align="center"><img src="assets/en/step-0.png" width="410" alt="Step one of the Mac setup guide with Allow Screen Recording on the left and Check Again on the right"></p>
@@ -293,4 +293,4 @@ Check your Mac account’s Screen Sharing access, choose the current desktop and
 
 </details>
 
-[Home](README.md) · [Mac host guide](mac/README.md) · [Downloads and checksums](RELEASE_NOTES.en.md)
+[Home](README.md) · [Mac host guide](mac/README.md) · [Downloads and checksums](https://github.com/qiongxiaoz/MacPilot/releases/tag/v0.7.6)

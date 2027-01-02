@@ -2,11 +2,20 @@
 
 Control your Mac from an Android phone. Scroll through a window, type with your phone’s keyboard, or transfer files without sharing the screen.
 
-0.7.6 beta · Android 10+ · macOS 14+ on Apple silicon · [简体中文](README.md)
+[0.7.6 beta](https://github.com/qiongxiaoz/MacPilot/releases/tag/v0.7.6) · Android 10+ · macOS 14+ on Apple silicon · [简体中文](README.md)
+
+## Downloads
+
+**[Download for Mac (PKG)](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-macOS-arm64.pkg)** · **[Download for Android (APK)](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/MacPilot-0.7.6-Android.apk)** · [SHA256SUMS.txt](https://github.com/qiongxiaoz/MacPilot/releases/download/v0.7.6/SHA256SUMS.txt)
+
+To verify both installers, download all three files to one folder on your Mac and run `shasum -a 256 -c SHA256SUMS.txt` there. Both files should report `OK`.
+
+- **Mac** — The package lacks a Developer ID signature and Apple notarization. macOS may block installation. Review [Apple’s guidance](https://support.apple.com/en-us/102445) before proceeding.
+- **Android** — The release APK cannot replace a debug build signed with a different key. Uninstalling the old app erases local pairings and saved login details.
 
 ## Connect for the first time
 
-1. [Build and install both apps](#build-from-source). The upstream Skydive Mobile downloads do not include MacPilot features.
+1. Open the PKG on your Mac and the APK on your phone, or [build from source](#build-from-source). For two-way desktop audio, keep the Skydive Mobile Mic component selected and use macOS 14.2 or later.
 2. Join the same Wi-Fi network on both devices. On the Mac, select **Same Network** and choose **Start Host → Add Phone**. Allow Screen Recording if you want to see the desktop.
 3. On Android, tap **Scan QR Code** and confirm the device. Use **Connect Mac** on subsequent visits. For files and app controls without screen sharing, choose **Tools only**.
 
